@@ -1,4 +1,4 @@
-import { ActionIcon, Box, Button, Group, Menu, Modal, Paper, Progress, ScrollArea, Skeleton, Stack, Text, Title, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core'
+import { ActionIcon, Box, Button, Drawer, Group, Menu, Modal, Paper, Progress, ScrollArea, Skeleton, Stack, Text, Title, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core'
 import { useReducedMotion } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import {
@@ -8,17 +8,49 @@ import {
 import { SortableContext, arrayMove, horizontalListSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { IconAlertTriangle, IconDots, IconPencil, IconPlus, IconTrash, IconUserOff, IconUserPlus } from '@tabler/icons-react'
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { api, ApiError, localToday } from '../api'
 import { CardFace, ListColumn, QuickAdd } from '../board/ListColumn'
 import { applyMove, dropCard, expiringSet, listOf, moveCard, movedByOthers, nextId, replay, type Move } from '../board/dnd'
 import { Presence } from '../board/Presence'
 import { useBoardEvents } from '../board/useBoardEvents'
+import { lazyPage } from '../lazyPage'
 import { Person } from '../Person'
 import { listColor } from '../theme'
 import type { Board, BoardCard, BoardList, WorkspaceSummary } from '../types'
-import { BusyButton, ErrorText, LoadError, Message, NameForm } from '../ui'
+import { BusyButton, CardSkeleton, ErrorText, LoadError, Message, NameForm } from '../ui'
+
+const CardDrawer = lazyPage(() => import('../board/CardDrawer'))
+
+/** Card yang sedang dibuka menurut URL; fokus kembali ke card itu di board setelah ditutup. */
+function useOpenCard(boardId: number, fallback: { current: HTMLElement | null }) {
+  const navigate = useNavigate()
+  const { state } = useLocation()
+  const param = useParams().cardId
+  const open = param !== undefined
+  const [last, setLast] = useState(param)
+  if (open && param !== last) setLast(param)
+  const wasOpen = useRef(open)
+
+  useEffect(() => {
+    const closed = wasOpen.current && !open
+    wasOpen.current = open
+    if (!closed) return
+    const frame = requestAnimationFrame(() => {
+      const card = document.querySelector<HTMLElement>(`[data-card="${Number(last)}"]`)
+      ;(card ?? fallback.current)?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open, last, fallback])
+
+  return {
+    opened: open,
+    cardId: Number(open ? param : last), // tetap ada selama animasi tutup
+    show: (cardId: number) => navigate(`/b/${boardId}/c/${cardId}`, { state: { fromBoard: true } }),
+    close: () => (state?.fromBoard ? navigate(-1) : navigate(`/b/${boardId}`, { replace: true })),
+  }
+}
 
 export default function BoardPage() {
   const id = Number(useParams().id)
@@ -179,8 +211,10 @@ const instructions = {
 
 type Renaming = { kind: 'board' } | { kind: 'list'; list: BoardList }
 
-function BoardView({ board, error }: { board: Board; error: ReactNode }) {
+function BoardView({ board: loaded, error }: { board: Board; error: ReactNode }) {
   const client = useQueryClient()
+  // Antrean pindah bisa merender lebih dulu daripada prop; cache selalu sudah memuat hasilnya.
+  const board = client.getQueryData<Board>(['board', loaded.id]) ?? loaded
   const navigate = useNavigate()
   const reduce = useReducedMotion()
   const queryKey = ['board', board.id]
@@ -203,6 +237,8 @@ function BoardView({ board, error }: { board: Board; error: ReactNode }) {
   const [addingList, setAddingList] = useState(false)
   const addListButton = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const card = useOpenCard(board.id, heading)
+  const [nested, setNested] = useState(false)
 
   const { lists } = view
   const doneId = lists.length > 1 ? lists[lists.length - 1].id : null
@@ -396,7 +432,7 @@ function BoardView({ board, error }: { board: Board; error: ReactNode }) {
                     dragging={dragging}
                     holding={held?.id === l.id}
                     highlighted={highlighted}
-                    onOpen={(cardId) => navigate(`/b/${board.id}/c/${cardId}`)}
+                    onOpen={card.show}
                     onAdd={(title) => addCard(l.id, title)}
                     onRename={() => setRenaming({ kind: 'list', list: l })}
                     onDelete={() => removeList.mutate(l.id)}
@@ -432,6 +468,31 @@ function BoardView({ board, error }: { board: Board; error: ReactNode }) {
         </DndContext>
       )}
 
+      <Drawer.Root
+        opened={card.opened}
+        onClose={card.close}
+        closeOnEscape={!nested} // Escape di dialog konfirmasi hanya menutup dialog itu
+        position="right"
+        size="min(860px, 100%)"
+        returnFocus={false}
+      >
+        <Drawer.Overlay backgroundOpacity={0.35} blur={2} />
+        <Drawer.Content aria-label="Detail card">
+          <Drawer.Body p={{ base: 'md', sm: 'lg' }}>
+            <Suspense fallback={<CardSkeleton />}>
+              <CardDrawer
+                key={card.cardId}
+                board={board}
+                view={saved}
+                cardId={card.cardId}
+                onClose={card.close}
+                onNested={setNested}
+                onMove={(listId) => move({ cardId: card.cardId, listId, beforeCardId: null })}
+              />
+            </Suspense>
+          </Drawer.Body>
+        </Drawer.Content>
+      </Drawer.Root>
       <Modal opened={!!renaming} onClose={() => setRenaming(undefined)} title={<Text fw={700}>{renaming?.kind === 'list' ? 'Ganti nama list' : 'Ganti nama board'}</Text>}>
         {renaming && (
           <NameForm

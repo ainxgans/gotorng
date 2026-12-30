@@ -87,6 +87,15 @@ button.more { padding: 0; cursor: pointer; }
 .card[data-lifted] { cursor: grabbing; rotate: 2deg; box-shadow: 0 12px 28px rgb(12 43 32 / 0.28); }
 .card[data-flash] { animation: flash 2.4s ease-out; }
 @keyframes flash { from { background: var(--kilat); } }
+.cardtitle textarea { font-size: 24px; font-weight: 700; line-height: 1.3; }
+.bubble { background: var(--ground); }
+.side { padding: 16px; background: var(--ground); border-radius: 10px; }
+.pre { white-space: pre-wrap; }
+.latest { background: var(--ground); max-height: 420px; overflow: auto; }
+.markdown img { max-width: 100%; }
+.markdown pre { overflow-x: auto; }
+:root[data-mantine-color-scheme='light'] .danger { color: #a51111; }
+.conflict .mantine-Alert-title { color: var(--mantine-color-text); }
 .emptylane { padding: 18px 10px; border: 1.5px dashed var(--edge); border-radius: 8px; }
 .newlist { flex: 0 0 276px; padding-right: 14px; }
 

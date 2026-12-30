@@ -68,3 +68,36 @@ export interface OnlineUser {
   id: number
   name: string
 }
+
+export interface Card {
+  id: number
+  boardId: number
+  listId: number
+  title: string
+  description: string
+  assigneeId: number | null
+  dueDate: string | null
+  version: number
+}
+
+export interface CardComment {
+  id: number
+  userId: number
+  userName: string
+  body: string
+  createdAt: string
+}
+
+export interface Activity {
+  id: number
+  kind: string
+  data: { title?: string; fields?: string[]; from?: string; to?: string } | null
+  userName: string
+  createdAt: string
+}
+
+export interface CardDetail {
+  card: Card
+  comments: CardComment[]
+  activities: Activity[]
+}

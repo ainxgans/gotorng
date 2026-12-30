@@ -3,20 +3,16 @@ import '@fontsource-variable/instrument-sans'
 import './styles.css'
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { lazy, StrictMode, Suspense, type ComponentType, type ReactNode } from 'react'
+import { StrictMode, Suspense, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
+import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, Route, useLocation } from 'react-router'
+import { RouterProvider } from 'react-router/dom'
 import { makeQueryClient, useMe } from './api'
+import { lazyPage } from './lazyPage'
 import { theme } from './theme'
 import { LoadError, Message, PageSkeleton, RouteBoundary } from './ui'
 
 // Gagal mengambil berkas halaman ditandai supaya boundary membedakannya dari error biasa.
-function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
-  return lazy(() => load().catch((cause) => {
-    throw Object.assign(new Error('Halaman gagal dimuat.', { cause }), { name: 'ChunkError' })
-  }))
-}
-
 const Auth = lazyPage(() => import('./pages/Auth'))
 const Board = lazyPage(() => import('./pages/Board'))
 const Home = lazyPage(() => import('./pages/Home'))
@@ -36,28 +32,38 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <main className="solo"><LoadError error={me.error} onRetry={() => me.refetch()} /></main>
 }
 
+function Root() {
+  return (
+    <RouteBoundary>
+      <Suspense fallback={<PageSkeleton />}>
+        <Outlet />
+      </Suspense>
+    </RouteBoundary>
+  )
+}
+
+// Data router, supaya useBlocker bisa menahan navigasi saat ada tulisan yang belum disimpan.
+const router = createBrowserRouter(createRoutesFromElements(
+  <Route element={<Root />}>
+    <Route path="/masuk" element={<Auth key="masuk" mode="masuk" />} />
+    <Route path="/daftar" element={<Auth key="daftar" mode="daftar" />} />
+    <Route element={<RequireAuth><Shell /></RequireAuth>}>
+      <Route path="/" element={<Home />} />
+      <Route path="/w/:id" element={<Workspace />} />
+      <Route path="/b/:id" element={<Board />}>
+        <Route path="c/:cardId" element={null} />
+      </Route>
+    </Route>
+    <Route path="/undang/:token" element={<RequireAuth><Invite /></RequireAuth>} />
+    <Route path="*" element={<main><Message title="Tidak ditemukan" /></main>} />
+  </Route>,
+))
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider theme={theme} defaultColorScheme="light">
       <QueryClientProvider client={makeQueryClient()}>
-        <BrowserRouter>
-          <RouteBoundary>
-            <Suspense fallback={<PageSkeleton />}>
-              <Routes>
-                <Route path="/masuk" element={<Auth key="masuk" mode="masuk" />} />
-                <Route path="/daftar" element={<Auth key="daftar" mode="daftar" />} />
-                <Route element={<RequireAuth><Shell /></RequireAuth>}>
-                  <Route path="/" element={<Home />} />
-                  <Route path="/w/:id" element={<Workspace />} />
-                  <Route path="/b/:id" element={<Board />} />
-                  <Route path="/b/:id/c/:cardId" element={<Board />} />
-                </Route>
-                <Route path="/undang/:token" element={<RequireAuth><Invite /></RequireAuth>} />
-                <Route path="*" element={<main><Message title="Tidak ditemukan" /></main>} />
-              </Routes>
-            </Suspense>
-          </RouteBoundary>
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </MantineProvider>
   </StrictMode>,

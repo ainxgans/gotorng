@@ -1,6 +1,6 @@
 import { Alert, Button, Group, Modal, Skeleton, Stack, Text, TextInput, Title, VisuallyHidden, type ButtonProps, type ElementProps } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
-import { Component, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { Component, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { Link, useLocation } from 'react-router'
 
 export function Logo() {
@@ -66,8 +66,15 @@ export function ConfirmButton(props: {
   pending: boolean
   onConfirm: () => void
   focusAfter?: RefObject<HTMLElement | null> // dipakai bila tombol ini hilang setelah dikonfirmasi
+  onOpenChange?: (opened: boolean) => void
 }) {
   const [opened, setOpened] = useState(false)
+  const { onOpenChange } = props
+  useEffect(() => {
+    if (!opened) return
+    onOpenChange?.(true)
+    return () => onOpenChange?.(false)
+  }, [opened, onOpenChange])
   const trigger = useRef<HTMLButtonElement>(null)
   const close = (target: HTMLElement | null = trigger.current) => {
     setOpened(false)
@@ -160,6 +167,17 @@ class Boundary extends Component<{ path: string; children: ReactNode }, Boundary
       </Stack>
     )
   }
+}
+
+export function CardSkeleton() {
+  return (
+    <Stack aria-busy="true">
+      <VisuallyHidden>Memuat card…</VisuallyHidden>
+      <Skeleton height={32} width="70%" />
+      <Skeleton height={120} />
+      <Skeleton height={200} />
+    </Stack>
+  )
 }
 
 export function RouteBoundary({ children }: { children: ReactNode }) {

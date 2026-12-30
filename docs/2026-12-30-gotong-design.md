@@ -44,7 +44,7 @@ Browser (React) ── HTTP JSON ──> Go net/http ── pgx ──> Postgres
 - Satu binary Go. Hasil build React di-embed dengan `embed`.
 - Development: Vite dev server mem-proxy `/api` ke Go.
 - Dependency Go: `pgx/v5` dan `golang.org/x/crypto` (bcrypt).
-- Frontend: React + TypeScript, TanStack Query, dnd-kit, react-markdown.
+- Frontend: React + TypeScript, Mantine (`core`, `dates`, `hooks`, `notifications`) + dayjs, Tabler icons, font Instrument Sans, TanStack Query, react-router, dnd-kit, react-markdown.
 - Migration: file SQL di-embed, dijalankan berurutan saat start, dicatat di tabel `schema_migrations`.
 
 ```

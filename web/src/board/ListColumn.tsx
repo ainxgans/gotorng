@@ -177,6 +177,7 @@ function SortableCard({ card, flash, done, today, names, listDragging, onOpen }:
     <div
       ref={s.setNodeRef}
       className="cardslot"
+      data-card={card.id}
       {...s.attributes}
       {...s.listeners}
       onClick={() => onOpen(card.id)}
