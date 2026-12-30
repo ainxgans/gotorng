@@ -11,10 +11,12 @@ const changed = (draft: Draft<Field>) => draft.value !== draft.base
 
 export const isDirty = (drafts: Drafts) => entries(drafts).some(([, d]) => changed(d))
 
-/** Draft yang belum diubah mengikuti card server yang lebih baru. */
-export function sync(drafts: Drafts, card: Card): Drafts {
+/** Draft yang belum diubah mengikuti card server yang lebih baru, kecuali field di `keep`. */
+export function sync(drafts: Drafts, card: Card, keep: Field[] = []): Drafts {
   return Object.fromEntries(entries(drafts).map(([field, d]) =>
-    [field, !changed(d) && card.version > d.version ? { value: card[field], base: card[field], version: card.version } : d]))
+    [field, !changed(d) && card.version > d.version && !keep.includes(field)
+      ? { value: card[field], base: card[field], version: card.version }
+      : d]))
 }
 
 export function edit<K extends Field>(drafts: Drafts, card: Card, field: K, value: CardFields[K]): Drafts {

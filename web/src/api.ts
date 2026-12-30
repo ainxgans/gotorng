@@ -43,11 +43,27 @@ export function safeNext(value: string | null): string {
   return value?.startsWith('/') && new URL(value, origin).origin === origin ? value : '/'
 }
 
-export function makeQueryClient(): QueryClient {
-  // 401 dari mana pun membuat RequireAuth mengarahkan ke /masuk.
-  const onError = (error: Error) => {
-    if (error instanceof ApiError && error.status === 401) client.setQueryData(['me'], null)
+// Penjaga mengembalikan true kalau pengguna harus diperingatkan dulu sebelum dikeluarkan.
+let sessionGuard: (() => boolean) | undefined
+
+export function guardSession(guard: () => boolean) {
+  sessionGuard = guard
+  return () => {
+    if (sessionGuard === guard) sessionGuard = undefined
   }
+}
+
+export const endSession = (client: QueryClient) => client.setQueryData(['me'], null)
+
+const expired = (error: unknown) => error instanceof ApiError && error.status === 401
+
+// 401 dari mana pun membuat RequireAuth mengarahkan ke /masuk.
+export function reportError(client: QueryClient, error: unknown) {
+  if (expired(error) && !sessionGuard?.()) endSession(client)
+}
+
+export function makeQueryClient(): QueryClient {
+  const onError = (error: Error) => reportError(client, error)
   const client: QueryClient = new QueryClient({
     queryCache: new QueryCache({ onError }),
     mutationCache: new MutationCache({ onError }),
@@ -68,7 +84,8 @@ export function useMe() {
     queryKey: ['me'],
     queryFn: () =>
       api<User>('/api/me').catch((error) => {
-        if (error instanceof ApiError && error.status === 401) return null
+        // Saat ditahan, data lama dipertahankan supaya halaman tidak hilang.
+        if (expired(error) && !sessionGuard?.()) return null
         throw error
       }),
   })

@@ -2,18 +2,23 @@ import '@mantine/dates/styles.css'
 import 'dayjs/locale/id'
 import { Alert, Button, CloseButton, Grid, Group, Modal, Paper, Select, SimpleGrid, Stack, Tabs, Text, Textarea, Timeline, Typography } from '@mantine/core'
 import { DatePickerInput } from '@mantine/dates'
+import { useDebouncedValue } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { IconArrowRight, IconCalendarEvent, IconHistory, IconMessageCircle, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import { useBlocker } from 'react-router'
-import { api, ApiError, useMe } from '../api'
+import { api, ApiError, endSession, guardSession, reportError, useMe } from '../api'
 import { Person } from '../Person'
 import type { Board, Card, CardComment, CardDetail } from '../types'
 import { BusyButton, CardSkeleton, ConfirmButton, ErrorText, LoadError } from '../ui'
 import { activityText, formatWhen } from './activity'
-import { discard, edit, isDirty, patchBody, rebase, settle, sync, type CardFields, type Drafts, type Field } from './cardDraft'
+import { edit, patchBody, rebase, type CardFields, type Field } from './cardDraft'
+import {
+  begin, closeStep, commitTitle, dropField, emptyState, end, holdsText, onConflict, onDeleted, onFailure, onSaved, saveStep,
+  saving, unsaved, viewDrafts, type FlowState, type SaveKey,
+} from './cardFlow'
 import { listOf } from './dnd'
 
 type Props = {
@@ -53,36 +58,29 @@ export default function CardDrawer({ cardId, onClose, ...props }: Props) {
   )
 }
 
-type FormState = {
-  drafts: Drafts
-  conflicts: Field[]
-  errors: Partial<Record<Field | 'comment', string>>
-  saving: number // simpanan yang antre atau sedang dikirim
-  busy: { description?: boolean; comment?: boolean } // untuk tombol Simpan dan Kirim
-  deleted: boolean
-  left: boolean // card dihapus sendiri, drawer sedang ditutup
-  comment: string
-}
-
-const emptyState: FormState = { drafts: {}, conflicts: [], errors: {}, saving: 0, busy: {}, deleted: false, left: false, comment: '' }
-
 /** State yang juga bisa dibaca seketika oleh antrean simpan dan penjaga navigasi. */
 function useLiveState() {
   const ref = useRef(emptyState)
   const [state, setState] = useState(emptyState)
-  const update = useCallback((change: (old: FormState) => Partial<FormState>) => {
+  const update = useCallback((change: (old: FlowState) => Partial<FlowState>) => {
     ref.current = { ...ref.current, ...change(ref.current) }
     setState(ref.current)
   }, [])
   return [state, ref, update] as const
 }
 
-const unsaved = (s: FormState) => isDirty(s.drafts) || s.comment.trim() !== ''
+// URL berbahaya (mis. javascript:) sudah dikosongkan react-markdown; jangan jadikan link.
+const outside = (href: string | undefined, children: ReactNode, title?: string) =>
+  href ? <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>
 
 const links: Components = {
-  // URL berbahaya (mis. javascript:) sudah dikosongkan react-markdown; jangan jadikan link.
-  a: ({ href, children, title }) =>
-    href ? <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
+  a: ({ href, children, title, node }) =>
+    // Gambar di dalam link sudah jadi link sendiri, jadi link luarnya ditaruh di sebelahnya.
+    node?.children.some((c) => c.type === 'element' && c.tagName === 'img')
+      ? <>{children} ({outside(href, 'tautan', title)})</>
+      : outside(href, children, title),
+  // Gambar tidak dimuat otomatis, supaya server luar tidak bisa melacak siapa yang membaca card.
+  img: ({ src, alt, title }) => outside(typeof src === 'string' ? src : undefined, alt || 'Gambar', title),
 }
 
 const dateText = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -101,13 +99,15 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   const queryKey = ['card', card.id]
   const [state, live, update] = useLiveState()
   const queue = useRef(Promise.resolve())
+  const [expired, setExpired] = useState(false)
+  const warned = useRef(false) // peringatan sesi berakhir sudah ditampilkan
   const closeButton = useRef<HTMLButtonElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
   const commentInput = useRef<HTMLTextAreaElement>(null)
   const [confirming, setConfirming] = useState(false)
 
   const latest = () => client.getQueryData<CardDetail>(queryKey)?.card ?? card
-  const drafts = state.saving ? state.drafts : sync(state.drafts, card)
+  const drafts = viewDrafts(state, card)
   const deleted = !state.left && (state.deleted || gone)
   const values: CardFields = {
     title: drafts.title ? drafts.title.value : card.title,
@@ -122,48 +122,45 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     for (const key of [queryKey, ['board', board.id], ['workspaces']]) void client.invalidateQueries({ queryKey: key })
   }
 
-  function enqueue(job: () => Promise<void>, button?: 'description' | 'comment') {
-    update((s) => ({ saving: s.saving + 1, busy: button ? { ...s.busy, [button]: true } : s.busy }))
-    queue.current = queue.current.then(job).finally(() =>
-      update((s) => ({ saving: s.saving - 1, busy: button ? { ...s.busy, [button]: false } : s.busy })))
+  function enqueue(key: SaveKey, job: () => Promise<void>) {
+    update((s) => begin(s, key))
+    queue.current = queue.current.then(job).finally(() => update((s) => end(s, key)))
+  }
+
+  function failed(key: SaveKey, e: unknown) {
+    if (e instanceof ApiError && e.status === 404) return update(onDeleted)
+    update((s) => onFailure(s, key, (e as Error).message))
+    // Aksi pengguna sendiri boleh memunculkan peringatannya lagi.
+    if (e instanceof ApiError && e.status === 401) warned.current = false
+    reportError(client, e)
   }
 
   function change<K extends Field>(field: K, value: CardFields[K]) {
     update((s) => ({
-      drafts: edit(s.saving ? s.drafts : sync(s.drafts, latest()), latest(), field, value),
+      drafts: edit(viewDrafts(s, latest()), latest(), field, value),
       errors: { ...s.errors, [field]: undefined },
     }))
   }
 
-  const drop = (field: Field) =>
-    update((s) => ({ drafts: discard(s.drafts, field), conflicts: s.conflicts.filter((f) => f !== field), errors: { ...s.errors, [field]: undefined } }))
+  const drop = (field: Field) => update((s) => dropField(s, field))
 
   function save(field: Field) {
-    enqueue(async () => {
-      const { drafts, conflicts, deleted, left } = live.current
-      const draft = drafts[field]
-      if (!draft || deleted || left || conflicts.includes(field)) return
-      if (draft.value === draft.base) return drop(field)
+    enqueue(field, async () => {
+      const step = saveStep(live.current, field)
+      if (step === 'drop') return drop(field)
+      if (step === 'skip') return
+      const sent = live.current.drafts[field]!
       try {
-        const saved = await api<Card>(`/api/cards/${card.id}`, { method: 'PATCH', body: patchBody(latest(), drafts, field) })
+        const saved = await api<Card>(`/api/cards/${card.id}`, { method: 'PATCH', body: patchBody(latest(), live.current.drafts, field) })
         await refresh((old) => ({ ...old, card: saved }))
-        update((s) => ({ drafts: settle(s.drafts, field, draft, saved), errors: { ...s.errors, [field]: undefined } }))
+        update((s) => onSaved(s, field, sent, saved))
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409) {
-          const current: Card = e.data.card
-          await refresh((old) => ({ ...old, card: current }))
-          // Sudah sama dan tidak ada ketikan baru: tidak ada yang perlu dipilih.
-          if (current[field] === draft.value && live.current.drafts[field]?.value === draft.value) drop(field)
-          else update((s) => ({ conflicts: [...s.conflicts, field] }))
-        } else if (e instanceof ApiError && e.status === 404) {
-          update(() => ({ deleted: true }))
-        } else {
-          // Pilihan dikembalikan; teks dibiarkan supaya tidak hilang.
-          if (field === 'assigneeId' || field === 'dueDate') drop(field)
-          update((s) => ({ errors: { ...s.errors, [field]: (e as Error).message } }))
-        }
+        if (!(e instanceof ApiError && e.status === 409)) return failed(field, e)
+        const current: Card = e.data.card
+        await refresh((old) => ({ ...old, card: current }))
+        update((s) => onConflict(s, field, sent, current))
       }
-    }, field === 'description' ? field : undefined)
+    })
   }
 
   function pick<K extends 'assigneeId' | 'dueDate'>(field: K, value: CardFields[K]) {
@@ -171,19 +168,16 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     save(field)
   }
 
-  function commitTitle() {
-    const draft = live.current.drafts.title
-    if (!draft || live.current.conflicts.includes('title')) return
-    const title = draft.value.trim()
-    if (!title) return drop('title')
-    change('title', title)
-    save('title')
+  function leaveTitle() {
+    const { drafts, send } = commitTitle(live.current)
+    update(() => ({ drafts }))
+    if (send) save('title')
   }
 
   function sendComment(e: FormEvent) {
     e.preventDefault()
-    if (live.current.busy.comment || !live.current.comment.trim()) return
-    enqueue(async () => {
+    if (live.current.pending.comment || !live.current.comment.trim()) return
+    enqueue('comment', async () => {
       const body = live.current.comment
       try {
         const created = await api<CardComment>(`/api/cards/${card.id}/comments`, { method: 'POST', body: { body } })
@@ -191,10 +185,9 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
           old.comments.some((c) => c.id === created.id) ? old : { ...old, comments: [...old.comments, created] })
         update((s) => ({ comment: '', errors: { ...s.errors, comment: undefined } }))
       } catch (e) {
-        if (e instanceof ApiError && e.status === 404) update(() => ({ deleted: true }))
-        else update((s) => ({ errors: { ...s.errors, comment: (e as Error).message } }))
+        failed('comment', e)
       }
-    }, 'comment')
+    })
   }
 
   const deleteComment = useMutation({
@@ -223,16 +216,30 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   })
 
   const path = `/b/${board.id}/c/${card.id}`
-  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    !live.current.left && currentLocation.pathname === path && nextLocation.pathname !== path &&
-    (live.current.saving > 0 || unsaved(live.current)))
-  const blocked = blocker.state === 'blocked'
-  // Selagi masih ada yang dikirim, tunggu dulu; kalau semuanya tersimpan, langsung pergi.
-  const asking = blocked && state.saving === 0 && unsaved(state)
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    const leaving = !live.current.left && currentLocation.pathname === path && nextLocation.pathname !== path
+    if (leaving) update(() => ({ failed: false }))
+    return leaving && (saving(live.current) > 0 || unsaved(live.current))
+  })
+  const step = blocker.state === 'blocked' ? closeStep(state) : null
+  const asking = step === 'ask'
+  const [slow] = useDebouncedValue(step === 'saving', 400) // simpanan cepat tidak memunculkan dialog
+  const waiting = step === 'saving' && slow
 
   useEffect(() => {
-    if (blocker.state === 'blocked' && state.saving === 0 && !unsaved(state)) blocker.proceed()
+    if (blocker.state !== 'blocked') return
+    const next = closeStep(state)
+    if (next === 'proceed') blocker.proceed()
+    if (next === 'stay') blocker.reset()
   }, [blocker, state])
+
+  // 401 latar belakang cukup sekali memperingatkan, supaya tulisan sempat disalin.
+  useEffect(() => guardSession(() => {
+    if (!holdsText(live.current)) return false
+    if (!warned.current) setExpired(true)
+    warned.current = true
+    return true
+  }), [live])
 
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (unsaved(live.current)) e.preventDefault() }
@@ -248,11 +255,12 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     return () => cancelAnimationFrame(frame)
   }, [])
 
+  const dialogOpen = confirming || asking || waiting || expired
   useEffect(() => {
-    if (!confirming) return
+    if (!dialogOpen) return
     onNested(true)
     return () => onNested(false)
-  }, [confirming, onNested])
+  }, [dialogOpen, onNested])
 
   const editing = !!drafts.description
   const wasEditing = useRef(editing)
@@ -311,13 +319,20 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
           readOnly={deleted}
           value={values.title}
           onChange={(e) => change('title', e.currentTarget.value.replace(/\n/g, ' '))}
-          onBlur={commitTitle}
+          onBlur={leaveTitle}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }}
         />
+        <Text size="xs" c="dimmed" role="status" mt={8} flex="none">{saving(state) > 0 && 'Menyimpan…'}</Text>
         <CloseButton ref={closeButton} size="lg" aria-label="Tutup" onClick={onClose} />
       </Group>
       {(state.conflicts.includes('title') || state.errors.title) && (
-        <Stack gap="xs" mb="md">{conflict('title', card.title)}{fieldError('title')}</Stack>
+        <Stack gap="xs" mb="md" align="flex-start">
+          {conflict('title', card.title)}
+          {fieldError('title')}
+          {state.errors.title && !state.conflicts.includes('title') && !deleted && (
+            <Button size="xs" variant="default" onClick={leaveTitle}>Coba lagi</Button>
+          )}
+        </Stack>
       )}
       <Grid gap="xl">
         <Grid.Col span={{ base: 12, sm: deleted ? 12 : 8 }} order={{ base: 2, sm: 1 }}>
@@ -357,7 +372,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               {fieldError('description')}
               {!deleted && !state.conflicts.includes('description') && (
                 <Group gap="xs">
-                  <BusyButton size="xs" busy={!!state.busy.description} onClick={() => save('description')}>Simpan</BusyButton>
+                  <BusyButton size="xs" busy={!!state.pending.description} onClick={() => save('description')}>Simpan</BusyButton>
                   <Button size="xs" variant="default" onClick={() => drop('description')}>Batal</Button>
                 </Group>
               )}
@@ -409,14 +424,14 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                           autosize
                           minRows={2}
                           maxLength={10000}
-                          readOnly={deleted || state.busy.comment}
+                          readOnly={deleted || !!state.pending.comment}
                           placeholder="Tulis komentar"
                           aria-label="Komentar"
                           value={state.comment}
                           onChange={(e) => { const comment = e.currentTarget.value; update(() => ({ comment })) }}
                         />
                         {fieldError('comment')}
-                        {!deleted && <BusyButton type="submit" size="xs" busy={!!state.busy.comment} style={{ alignSelf: 'flex-start' }}>Kirim</BusyButton>}
+                        {!deleted && <BusyButton type="submit" size="xs" busy={!!state.pending.comment} style={{ alignSelf: 'flex-start' }}>Kirim</BusyButton>}
                       </Stack>
                     </Group>
                   </form>
@@ -504,6 +519,20 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
         <Group justify="flex-end" mt="lg" gap="sm">
           <Button variant="default" data-autofocus onClick={() => blocker.reset?.()}>Lanjut mengubah</Button>
           <Button color="red.9" onClick={() => blocker.proceed?.()}>Buang</Button>
+        </Group>
+      </Modal>
+      <Modal opened={waiting} onClose={() => blocker.reset?.()} title={<Text fw={700}>Masih menyimpan…</Text>}>
+        <Text size="sm">Card ditutup sendiri setelah tersimpan. Kalau ditutup sekarang, perubahan yang belum terkirim bisa hilang.</Text>
+        <Group justify="flex-end" mt="lg" gap="sm">
+          <Button variant="default" data-autofocus onClick={() => blocker.reset?.()}>Tetap di sini</Button>
+          <Button color="red.9" onClick={() => blocker.proceed?.()}>Tutup tanpa menunggu</Button>
+        </Group>
+      </Modal>
+      <Modal opened={expired} onClose={() => setExpired(false)} title={<Text fw={700}>Sesimu sudah berakhir</Text>}>
+        <Text size="sm">Tulisanmu belum tersimpan. Salin dulu kalau masih perlu, karena masuk lagi akan menghapusnya dari layar.</Text>
+        <Group justify="flex-end" mt="lg" gap="sm">
+          <Button variant="default" data-autofocus onClick={() => setExpired(false)}>Salin dulu</Button>
+          <Button onClick={() => endSession(client)}>Masuk lagi</Button>
         </Group>
       </Modal>
     </>
