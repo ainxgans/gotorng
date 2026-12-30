@@ -1,0 +1,114 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"gotong/migrations"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type testApp struct {
+	t   *testing.T
+	db  *pgxpool.Pool
+	app *App
+	url string
+}
+
+func newTestApp(t *testing.T) *testApp {
+	t.Helper()
+	ctx := context.Background()
+	base := os.Getenv("TEST_DATABASE_URL")
+	if base == "" {
+		base = "postgres://gotong:gotong@localhost:5433/gotong"
+	}
+	admin, err := OpenDB(ctx, base)
+	if err != nil {
+		t.Fatalf("database test: %v", err)
+	}
+	t.Cleanup(admin.Close)
+
+	name := "test_" + strings.ToLower(rand.Text())
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
+			t.Error(err)
+		}
+	})
+
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	db, err := OpenDB(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	if err := Migrate(ctx, db, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+
+	a := New(db, fstest.MapFS{}, Config{})
+	srv := httptest.NewServer(a.Handler())
+	t.Cleanup(srv.Close)
+	return &testApp{t: t, db: db, app: a, url: srv.URL}
+}
+
+type testClient struct {
+	t    *testing.T
+	url  string
+	http *http.Client
+}
+
+func (ta *testApp) client() *testClient {
+	ta.t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		ta.t.Fatal(err)
+	}
+	return &testClient{t: ta.t, url: ta.url, http: &http.Client{Jar: jar}}
+}
+
+// do mengirim body sebagai JSON dan, bila out tidak nil, men-decode respons ke out.
+func (c *testClient) do(method, path string, body, out any) int {
+	c.t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, c.url+path, r)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if out != nil {
+		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+			c.t.Fatalf("%s %s: decode: %v", method, path, err)
+		}
+	}
+	return res.StatusCode
+}
