@@ -48,12 +48,12 @@ func TestBoardCRUD(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &b); err != nil {
 		t.Fatal(err)
 	}
-	if want := fmt.Sprintf(`{"id":%d,"name":"Sprint"}`, b.ID); got != want {
+	if want := fmt.Sprintf(`{"id":%d,"name":"Sprint","lists":[],"overdueCount":0}`, b.ID); got != want {
 		t.Errorf("buat = %s, mau %s", got, want)
 	}
 
 	members := fmt.Sprintf(`"members":[{"id":%d,"name":"ani"},{"id":%d,"name":"zaki"}]`, mem.ID, owner.ID)
-	want := fmt.Sprintf(`{"id":%d,"name":"Sprint","workspaceId":%d,"role":"member",%s,"lists":[]}`, b.ID, ws, members)
+	want := fmt.Sprintf(`{"id":%d,"name":"Sprint","workspaceId":%d,"workspaceName":"Tim","role":"member",%s,"lists":[]}`, b.ID, ws, members)
 	if got := getJSON(t, mem, "GET", boardPath(b.ID), nil, 200); got != want {
 		t.Errorf("board kosong = %s, mau %s", got, want)
 	}
@@ -78,9 +78,9 @@ func TestBoardCRUD(t *testing.T) {
 	expect(t, mem, "PATCH", boardPath(b.ID), map[string]string{"name": "Rilis"}, 204)
 	expect(t, mem, "PATCH", listPath(l.ID), map[string]string{"name": "Antre"}, 204)
 
-	want = fmt.Sprintf(`{"id":%d,"name":"Rilis","workspaceId":%d,"role":"owner",%s,"lists":[`+
-		`{"id":%d,"name":"Antre","cards":[{"id":%d,"title":"dua","assigneeId":%d,"dueDate":"2027-01-05"},`+
-		`{"id":%d,"title":"satu","assigneeId":null,"dueDate":null}]},`+
+	want = fmt.Sprintf(`{"id":%d,"name":"Rilis","workspaceId":%d,"workspaceName":"Tim","role":"owner",%s,"lists":[`+
+		`{"id":%d,"name":"Antre","cards":[{"id":%d,"title":"dua","assigneeId":%d,"dueDate":"2027-01-05","commentCount":0,"hasDescription":false},`+
+		`{"id":%d,"title":"satu","assigneeId":null,"dueDate":null,"commentCount":0,"hasDescription":false}]},`+
 		`{"id":%d,"name":"Done","cards":[]}]}`, b.ID, ws, members, l.ID, c2, mem.ID, c1, done)
 	if got := getJSON(t, owner, "GET", boardPath(b.ID), nil, 200); got != want {
 		t.Errorf("board = %s\nmau %s", got, want)
@@ -320,5 +320,31 @@ func TestCardAccessAndActivity(t *testing.T) {
 	ta.scan(&data, `SELECT string_agg(data::text, ' ' ORDER BY id) FROM activities WHERE board_id = $1`, board)
 	if data != `{"to": "B"} {}` {
 		t.Errorf("data = %s", data)
+	}
+}
+
+func TestBoardCardSummary(t *testing.T) {
+	ta := newTestApp(t)
+	ani := ta.user("ani")
+	board := ta.board(ani, ta.workspace(ani))
+	list := ta.list(ani, board, "A")
+	plain, busy := ta.insertCard(list, "polos"), ta.insertCard(list, "ramai")
+	if _, err := ta.db.Exec(context.Background(), `UPDATE cards SET description = 'isi' WHERE id = $1`, busy); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"satu", "dua"} {
+		expect(t, ani, "POST", fmt.Sprintf("/api/cards/%d/comments", busy), map[string]string{"body": body}, 201)
+	}
+
+	var v boardView
+	if code := ani.do("GET", boardPath(board), nil, &v); code != 200 {
+		t.Fatalf("GET board: %d", code)
+	}
+	want := []boardCard{
+		{ID: plain, Title: "polos"},
+		{ID: busy, Title: "ramai", CommentCount: 2, HasDescription: true},
+	}
+	if len(v.Lists) != 1 || !slices.Equal(v.Lists[0].Cards, want) {
+		t.Errorf("lists = %+v, mau cards %+v", v.Lists, want)
 	}
 }
