@@ -1,43 +1,88 @@
 package main
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"embed"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"gotong/internal/app"
 	"gotong/migrations"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 //go:embed all:web/dist
 var dist embed.FS
 
 func main() {
-	if err := run(); err != nil {
+	cmd := run
+	if len(os.Args) > 1 {
+		cmd = resetPassword
+	}
+	if err := cmd(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func openDB(ctx context.Context) (*pgxpool.Pool, error) {
+	db, err := app.OpenDB(ctx, cmp.Or(os.Getenv("DATABASE_URL"), "postgres://gotong:gotong@localhost:5433/gotong"))
+	if err != nil {
+		return nil, err
+	}
+	if err := app.Migrate(ctx, db, migrations.FS); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func resetPassword() error {
+	if len(os.Args) != 3 || os.Args[1] != "reset-password" {
+		return errors.New("pemakaian: gotong reset-password <email>")
+	}
+	fmt.Fprint(os.Stderr, "Password baru: ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return fmt.Errorf("gagal membaca password: %w", err)
+	}
+	if s, ok := strings.CutSuffix(line, "\n"); ok {
+		line = strings.TrimSuffix(s, "\r")
+	}
+
+	ctx := context.Background()
+	db, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := app.ResetPassword(ctx, db, os.Args[2], line); err != nil {
+		return fmt.Errorf("gagal mereset password: %w", err)
+	}
+	fmt.Println("Password berhasil direset; semua session user tersebut dihapus.")
+	return nil
 }
 
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	db, err := app.OpenDB(ctx, cmp.Or(os.Getenv("DATABASE_URL"), "postgres://gotong:gotong@localhost:5433/gotong"))
+	db, err := openDB(ctx)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if err := app.Migrate(ctx, db, migrations.FS); err != nil {
-		return err
-	}
 	static, err := fs.Sub(dist, "web/dist")
 	if err != nil {
 		return err

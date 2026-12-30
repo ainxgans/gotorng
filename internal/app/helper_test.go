@@ -74,6 +74,7 @@ type testClient struct {
 	t    *testing.T
 	url  string
 	http *http.Client
+	ID   int64
 }
 
 func (ta *testApp) client() *testClient {
@@ -83,6 +84,18 @@ func (ta *testApp) client() *testClient {
 		ta.t.Fatal(err)
 	}
 	return &testClient{t: ta.t, url: ta.url, http: &http.Client{Jar: jar}}
+}
+
+func (ta *testApp) user(name string) *testClient {
+	ta.t.Helper()
+	c := ta.client()
+	var u User
+	body := map[string]string{"email": name + "@test.id", "name": name, "password": "rahasia123"}
+	if code := c.do("POST", "/api/register", body, &u); code != 201 {
+		ta.t.Fatalf("register %s: %d", name, code)
+	}
+	c.ID = u.ID
+	return c
 }
 
 // do mengirim body sebagai JSON dan, bila out tidak nil, men-decode respons ke out.

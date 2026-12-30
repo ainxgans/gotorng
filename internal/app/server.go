@@ -27,15 +27,25 @@ type App struct {
 	db     *pgxpool.Pool
 	static fs.FS
 	cfg    Config
+
+	ipLimit, loginLimit *limiter
 }
 
 func New(db *pgxpool.Pool, static fs.FS, cfg Config) *App {
-	return &App{db: db, static: static, cfg: cfg}
+	return &App{
+		db: db, static: static, cfg: cfg,
+		ipLimit:    newLimiter(30, 15*time.Minute),
+		loginLimit: newLimiter(5, 15*time.Minute),
+	}
 }
 
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", a.handle(func(http.ResponseWriter, *http.Request) error { return errNotFound }))
+	mux.Handle("POST /api/register", a.handle(a.register))
+	mux.Handle("POST /api/login", a.handle(a.login))
+	mux.Handle("POST /api/logout", a.handle(a.logout))
+	mux.Handle("GET /api/me", a.authed(a.me))
 	mux.Handle("/", http.HandlerFunc(a.serveStatic))
 
 	csrf := http.NewCrossOriginProtection()

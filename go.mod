@@ -2,7 +2,10 @@ module gotong
 
 go 1.25.0
 
-require github.com/jackc/pgx/v5 v5.14.1
+require (
+	github.com/jackc/pgx/v5 v5.14.1
+	golang.org/x/crypto v0.54.0
+)
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
