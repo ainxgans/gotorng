@@ -1,11 +1,12 @@
 import { ActionIcon, AppShell, Badge, Box, Burger, Group, Menu, NavLink, SegmentedControl, Skeleton, Stack, Text, Tooltip, UnstyledButton, VisuallyHidden, useMantineColorScheme, type MantineColorScheme } from '@mantine/core'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { IconHome, IconLayoutKanban, IconLogout, IconSelector, IconSettings } from '@tabler/icons-react'
-import { useEffect, useRef } from 'react'
+import { Suspense, useEffect, useRef, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, Outlet, useLocation } from 'react-router'
 import { useLogout, useMe, useWorkspaces } from './api'
 import { Person } from './Person'
-import { Logo } from './ui'
+import { ChunkBoundary, Logo, PageSkeleton } from './ui'
 
 export default function Shell() {
   const [opened, nav] = useDisclosure(false)
@@ -13,6 +14,24 @@ export default function Shell() {
   const { pathname } = useLocation()
   const main = useRef<HTMLElement>(null)
   const previous = useRef(pathname)
+  const burger = useRef<HTMLButtonElement>(null)
+  const covering = mobile && opened
+
+  // Ditutup sinkron dulu: selama nav terbuka isi masih inert dan tidak bisa difokus.
+  function closeNav(focus: RefObject<HTMLElement | null>) {
+    flushSync(nav.close)
+    focus.current?.focus()
+  }
+
+  useEffect(() => {
+    if (!covering) return
+    const onKey = (e: KeyboardEvent) => {
+      // Escape di menu akun hanya menutup menunya.
+      if (e.key === 'Escape' && !(e.target as Element).closest('[role="menu"]')) closeNav(burger)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
 
   // Tombol pemicu navigasi bisa ikut hilang; fokus dikembalikan ke isi, bukan dibiarkan di body.
   useEffect(() => {
@@ -23,11 +42,11 @@ export default function Shell() {
 
   return (
     <>
-      <a href="#isi" className="skip" onClick={(e) => { e.preventDefault(); main.current?.focus() }}>Langsung ke isi</a>
+      <a href="#isi" className="skip" onClick={(e) => { e.preventDefault(); closeNav(main) }}>Langsung ke isi</a>
       <AppShell navbar={{ width: 256, breakpoint: 'sm', collapsed: { mobile: !opened } }} header={{ height: { base: 52, sm: 0 } }}>
         <AppShell.Header hiddenFrom="sm" className="mobilebar">
           <Group h="100%" px="md">
-            <Burger opened={opened} onClick={nav.toggle} size="sm" color="#fff" aria-label="Menu" aria-expanded={opened} />
+            <Burger ref={burger} opened={opened} onClick={nav.toggle} size="sm" color="#fff" aria-label="Menu" aria-expanded={opened} />
             <Logo />
           </Group>
         </AppShell.Header>
@@ -36,12 +55,16 @@ export default function Shell() {
           className="nav"
           aria-label="Navigasi utama"
           inert={mobile && !opened}
-          onClick={(e) => { if ((e.target as Element).closest('a')) nav.close() }}
+          onClick={(e) => { if (covering && (e.target as Element).closest('a')) closeNav(main) }}
         >
           <Sidebar pathname={pathname} />
         </AppShell.Navbar>
-        <AppShell.Main id="isi" ref={main} tabIndex={-1}>
-          <Outlet />
+        <AppShell.Main id="isi" ref={main} tabIndex={-1} inert={covering}>
+          <ChunkBoundary resetKey={pathname}>
+            <Suspense fallback={<PageSkeleton component="div" />}>
+              <Outlet />
+            </Suspense>
+          </ChunkBoundary>
         </AppShell.Main>
       </AppShell>
     </>

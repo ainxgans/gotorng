@@ -1,4 +1,5 @@
 import { Alert, Badge, Box, Button, Group, Paper, Skeleton, Stack, Text, TextInput, Title, VisuallyHidden } from '@mantine/core'
+import { useClipboard } from '@mantine/hooks'
 import { IconCheck, IconCopy } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, type RefObject } from 'react'
@@ -56,8 +57,8 @@ export default function Workspace() {
 function InviteLink({ ws, token }: { ws: WorkspaceDetail; token: string }) {
   const client = useQueryClient()
   const link = `${location.origin}/undang/${token}`
-  // Di HTTP selain localhost navigator.clipboard tidak ada; errornya jatuh ke copy.isError.
-  const copy = useMutation({ mutationFn: async () => navigator.clipboard.writeText(link) })
+  // Di HTTP selain localhost navigator.clipboard tidak ada; errornya jatuh ke copy.error.
+  const copy = useClipboard({ timeout: 2000 })
   const rotate = useMutation({
     mutationFn: () => api<{ inviteToken: string }>(`/api/workspaces/${ws.id}/invite`, { method: 'POST' }),
     onSuccess: ({ inviteToken }) => {
@@ -74,13 +75,13 @@ function InviteLink({ ws, token }: { ws: WorkspaceDetail; token: string }) {
         <Text size="sm" c="dimmed" id="invite-hint">Siapa pun yang punya link ini bisa bergabung sebagai member.</Text>
         <Group gap="xs">
           <TextInput readOnly flex="1 1 220px" value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Link undangan" aria-describedby="invite-hint" />
-          <Button onClick={() => copy.mutate()} leftSection={copy.isSuccess ? <IconCheck size={16} /> : <IconCopy size={16} />}>
-            {copy.isSuccess ? 'Tersalin' : 'Salin link'}
+          <Button onClick={() => copy.copy(link)} leftSection={copy.copied ? <IconCheck size={16} /> : <IconCopy size={16} />}>
+            {copy.copied ? 'Tersalin' : 'Salin link'}
           </Button>
         </Group>
-        <VisuallyHidden role="status">{copy.isSuccess && 'Link disalin.'}</VisuallyHidden>
-        {copy.isError && <Alert color="red" role="alert">Link tidak bisa disalin otomatis. Pilih teks link di atas lalu salin manual.</Alert>}
-        <Alert color="yellow">Ganti link kalau link lama tersebar ke orang yang salah. Link lama langsung mati.</Alert>
+        <VisuallyHidden role="status">{copy.copied && 'Link disalin.'}</VisuallyHidden>
+        {copy.error && <Alert color="red" role="alert">Link tidak bisa disalin otomatis. Pilih teks link di atas lalu salin manual.</Alert>}
+        <Alert color="yellow" role="note">Ganti link kalau link lama tersebar ke orang yang salah. Link lama langsung mati.</Alert>
         <Group>
           <ConfirmButton
             label="Ganti link"

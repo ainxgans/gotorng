@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Modal, Skeleton, Stack, Text, Title, VisuallyHidden, type ButtonProps, type ElementProps } from '@mantine/core'
-import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Component, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router'
 
 export function Logo() {
@@ -104,12 +104,32 @@ export function ConfirmButton(props: {
   )
 }
 
-export function PageSkeleton() {
+export function PageSkeleton({ component = 'main' }: { component?: 'main' | 'div' }) {
   return (
-    <Stack component="main" maw={440} mx="auto" px="md" py={64} aria-busy="true">
+    <Stack component={component} maw={440} mx="auto" px="md" py={64} aria-busy="true">
       <VisuallyHidden>Memuat…</VisuallyHidden>
       <Skeleton height={32} width={200} />
       <Skeleton height={180} />
     </Stack>
   )
+}
+
+// Halaman dimuat per route; kalau berkasnya gagal diambil, tawarkan muat ulang.
+export class ChunkBoundary extends Component<{ children: ReactNode; resetKey?: string }, { failedAt: string | null }> {
+  state = { failedAt: null as string | null }
+
+  static getDerivedStateFromError() {
+    return { failedAt: location.pathname }
+  }
+
+  render() {
+    if (this.state.failedAt === null || (this.props.resetKey && this.props.resetKey !== this.state.failedAt)) {
+      return this.props.children
+    }
+    return (
+      <Stack maw={440} mx="auto" px="md" py={64}>
+        <LoadError error={new Error('Halaman gagal dimuat.')} onRetry={() => location.reload()} />
+      </Stack>
+    )
+  }
 }
