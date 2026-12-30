@@ -1,5 +1,6 @@
-import { MutationCache, QueryCache, QueryClient, useQuery } from '@tanstack/react-query'
-import type { User } from './types'
+import { MutationCache, QueryCache, QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router'
+import type { User, WorkspaceSummary } from './types'
 
 export class ApiError extends Error {
   status: number // 0 berarti server tidak terjangkau
@@ -70,5 +71,27 @@ export function useMe() {
         if (error instanceof ApiError && error.status === 401) return null
         throw error
       }),
+  })
+}
+
+// Locale sv-SE memformat tanggal lokal sebagai YYYY-MM-DD.
+export const localToday = () => new Date().toLocaleDateString('sv-SE')
+
+export function useWorkspaces() {
+  return useQuery({
+    queryKey: ['workspaces'],
+    queryFn: () => api<WorkspaceSummary[]>(`/api/workspaces?today=${localToday()}`),
+  })
+}
+
+export function useLogout() {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    mutationFn: () => api<void>('/api/logout', { method: 'POST' }),
+    onSuccess: () => {
+      client.clear()
+      navigate('/masuk', { replace: true })
+    },
   })
 }

@@ -6,11 +6,19 @@ export interface User {
 
 export type Role = 'owner' | 'member'
 
+export interface BoardSummary {
+  id: number
+  name: string
+  lists: { name: string; cardCount: number }[]
+  overdueCount: number
+}
+
 export interface WorkspaceSummary {
   id: number
   name: string
   role: Role
-  boards: { id: number; name: string }[]
+  members: { id: number; name: string }[]
+  boards: BoardSummary[]
 }
 
 export interface Member extends User {

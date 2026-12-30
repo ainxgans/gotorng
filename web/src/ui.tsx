@@ -1,52 +1,62 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useRef, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { api } from './api'
+import { Alert, Button, Group, Modal, Skeleton, Stack, Text, Title, VisuallyHidden, type ButtonProps, type ElementProps } from '@mantine/core'
+import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Link } from 'react-router'
 
-export function Topbar() {
-  const client = useQueryClient()
-  const navigate = useNavigate()
-  const logout = useMutation({
-    mutationFn: () => api<void>('/api/logout', { method: 'POST' }),
-    onSuccess: () => {
-      client.clear()
-      navigate('/masuk', { replace: true })
-    },
-  })
+export function Logo() {
+  return (
+    <Group gap={9} wrap="nowrap">
+      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="1" y="3" width="6" height="18" rx="2" fill="#53b383" />
+        <rect x="9" y="3" width="6" height="11" rx="2" fill="#f2b632" />
+        <rect x="17" y="3" width="6" height="15" rx="2" fill="#7ac49f" />
+      </svg>
+      <Text component="span" fw={700} size="lg" lh={1}>gotong</Text>
+    </Group>
+  )
+}
 
+// Tetap bisa difokus selama menunggu: tombol `disabled` membuat fokus jatuh ke body.
+export function BusyButton({ busy, children, onClick, ...props }: ButtonProps & ElementProps<'button', keyof ButtonProps> & { busy: boolean }) {
   return (
     <>
-      <header className="topbar">
-        <Link to="/" className="brand">
-          <img src="/favicon.svg" alt="" />
-          gotong
-        </Link>
-        <button className="btn" disabled={logout.isPending} onClick={() => logout.mutate()}>Keluar</button>
-      </header>
-      {logout.isError && <p className="alert" role="alert">{logout.error.message}</p>}
+      <Button
+        {...props}
+        aria-label={busy ? undefined : props['aria-label']}
+        aria-disabled={busy || undefined}
+        data-disabled={busy || undefined}
+        onClick={(e) => (busy ? e.preventDefault() : onClick?.(e))}
+      >
+        {busy ? 'Memproses…' : children}
+      </Button>
+      <VisuallyHidden role="status">{busy && 'Memproses…'}</VisuallyHidden>
     </>
   )
 }
 
 export function Message({ title }: { title: string }) {
   return (
-    <main className="center">
-      <h1>{title}</h1>
-      <Link to="/">Kembali ke beranda</Link>
-    </main>
+    <Stack align="center" ta="center" maw={440} mx="auto" px="md" py={64}>
+      <Title order={1} size="h3">{title}</Title>
+      <Button component={Link} to="/" variant="light">Kembali ke beranda</Button>
+    </Stack>
   )
 }
 
 export function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
-    <main className="center">
-      <p className="alert" role="alert">{error.message}</p>
-      <button className="btn" onClick={onRetry}>Coba lagi</button>
-    </main>
+    <Alert color="red" role="alert" mb="md">
+      <Group justify="space-between" gap="sm">
+        <Text size="sm">{error.message}</Text>
+        <Button size="xs" variant="default" onClick={onRetry}>Coba lagi</Button>
+      </Group>
+    </Alert>
   )
 }
 
-// <dialog> bawaan sudah menangani Escape, perangkap fokus, dan mengembalikan fokus ke tombol.
+export function ErrorText({ error }: { error: Error | null }) {
+  return error && <Alert color="red" role="alert">{error.message}</Alert>
+}
+
 export function ConfirmButton(props: {
   label: string
   ariaLabel?: string
@@ -54,38 +64,52 @@ export function ConfirmButton(props: {
   children: ReactNode
   pending: boolean
   onConfirm: () => void
+  focusAfter?: RefObject<HTMLElement | null> // dipakai bila tombol ini hilang setelah dikonfirmasi
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const id = useId()
+  const [opened, setOpened] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const close = (target: HTMLElement | null = trigger.current) => {
+    setOpened(false)
+    target?.focus()
+  }
 
   return (
     <>
-      <button
-        type="button"
-        className="btn"
+      <BusyButton
+        ref={trigger}
+        busy={props.pending}
+        variant="default"
+        size="xs"
         aria-label={props.ariaLabel}
-        disabled={props.pending}
-        onClick={() => dialog.current?.showModal()}
+        onClick={() => setOpened(true)}
       >
-        {props.pending ? 'Memproses…' : props.label}
-      </button>
-      <dialog ref={dialog} className="dialog" aria-labelledby={`${id}t`} aria-describedby={`${id}d`}>
-        <h2 id={`${id}t`}>{props.title}</h2>
-        <p id={`${id}d`}>{props.children}</p>
-        <div className="actions">
-          <button type="button" className="btn" onClick={() => dialog.current?.close()}>Batal</button>
-          <button
-            type="button"
-            className="btn btn-danger"
+        {props.label}
+      </BusyButton>
+      <Modal opened={opened} onClose={() => close()} returnFocus={false} title={<Text fw={700}>{props.title}</Text>}>
+        <Text size="sm">{props.children}</Text>
+        <Group justify="flex-end" mt="lg" gap="sm">
+          <Button variant="default" data-autofocus onClick={() => close()}>Batal</Button>
+          <Button
+            color="red.9"
             onClick={() => {
-              dialog.current?.close()
+              close(props.focusAfter?.current ?? trigger.current)
               props.onConfirm()
             }}
           >
             {props.label}
-          </button>
-        </div>
-      </dialog>
+          </Button>
+        </Group>
+      </Modal>
     </>
+  )
+}
+
+export function PageSkeleton() {
+  return (
+    <Stack component="main" maw={440} mx="auto" px="md" py={64} aria-busy="true">
+      <VisuallyHidden>Memuat…</VisuallyHidden>
+      <Skeleton height={32} width={200} />
+      <Skeleton height={180} />
+    </Stack>
   )
 }

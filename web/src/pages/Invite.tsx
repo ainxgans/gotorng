@@ -1,8 +1,10 @@
+import { Button, Paper, Skeleton, Stack, Text, Title, VisuallyHidden } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { api, ApiError } from '../api'
+import { api, ApiError, useLogout, useMe } from '../api'
 import type { Invite as InviteInfo } from '../types'
-import { LoadError, Message, Topbar } from '../ui'
+import { BusyButton, ErrorText, LoadError, Logo, Message } from '../ui'
 
 const isDead = (error: Error | null) => error instanceof ApiError && error.status === 404
 
@@ -23,36 +25,62 @@ export default function Invite() {
   })
 
   if (isDead(invite.error) || isDead(join.error)) {
-    return <Message title="Link undangan ini sudah tidak berlaku. Minta link baru ke owner workspace." />
+    return <Centered><Message title="Link undangan ini sudah tidak berlaku. Minta link baru ke owner workspace." /></Centered>
   }
   const info = invite.data
-  if (!info) {
-    if (invite.isError) return <LoadError error={invite.error} onRetry={() => invite.refetch()} />
-    return <p className="center muted">Memuat…</p>
-  }
 
   return (
-    <>
-      <Topbar />
-      <main className="center">
-        <div className="panel carried">
-          {info.alreadyMember ? (
-            <>
-              <h1>{info.workspaceName}</h1>
-              <p>Anda sudah menjadi anggota workspace ini.</p>
-              <Link to={`/w/${info.workspaceId}`}>Buka workspace</Link>
-            </>
-          ) : (
-            <>
-              <h1>Gabung ke {info.workspaceName}?</h1>
-              {join.isError && <p className="alert" role="alert">{join.error.message}</p>}
-              <button className="btn btn-primary" disabled={join.isPending} onClick={() => join.mutate()}>
-                {join.isPending ? 'Memproses…' : 'Gabung'}
-              </button>
-            </>
-          )}
+    <Centered>
+      {invite.isError && <LoadError error={invite.error} onRetry={() => invite.refetch()} />}
+      {!info && !invite.isError && (
+        <div aria-busy="true">
+          <VisuallyHidden>Memuat…</VisuallyHidden>
+          <Skeleton height={150} />
         </div>
-      </main>
-    </>
+      )}
+      {info && (
+        <Paper withBorder p="xl">
+          <Stack>
+            {info.alreadyMember ? (
+              <>
+                <Title order={1} size="h3">{info.workspaceName}</Title>
+                <Text c="dimmed">Kamu sudah menjadi anggota workspace ini.</Text>
+                <Button component={Link} to={`/w/${info.workspaceId}`}>Buka workspace</Button>
+              </>
+            ) : (
+              <>
+                <Title order={1} size="h3">Gabung ke {info.workspaceName}?</Title>
+                <Text c="dimmed">Kamu akan bisa melihat dan mengerjakan semua board di workspace ini.</Text>
+                <ErrorText error={join.error} />
+                <BusyButton size="md" busy={join.isPending} onClick={() => join.mutate()}>Gabung</BusyButton>
+              </>
+            )}
+          </Stack>
+        </Paper>
+      )}
+      <Account />
+    </Centered>
+  )
+}
+
+function Centered({ children }: { children: ReactNode }) {
+  return (
+    <Stack component="main" maw={440} mx="auto" px="md" py={48} gap="lg">
+      <Link to="/" className="brand"><Logo /></Link>
+      <div>{children}</div>
+    </Stack>
+  )
+}
+
+function Account() {
+  const { data: me } = useMe()
+  const logout = useLogout()
+  if (!me) return null
+  return (
+    <Stack gap="xs" align="center" mt="lg">
+      <Text size="sm" c="dimmed">Masuk sebagai {me.email}</Text>
+      <BusyButton size="compact-sm" variant="subtle" busy={logout.isPending} onClick={() => logout.mutate()}>Keluar</BusyButton>
+      <ErrorText error={logout.error} />
+    </Stack>
   )
 }

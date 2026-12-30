@@ -1,3 +1,7 @@
+import '@mantine/core/styles.css'
+import '@fontsource-variable/instrument-sans'
+import './styles.css'
+import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -7,8 +11,9 @@ import Auth from './pages/Auth'
 import Home from './pages/Home'
 import Invite from './pages/Invite'
 import Workspace from './pages/Workspace'
-import './styles.css'
-import { LoadError, Message } from './ui'
+import Shell from './Shell'
+import { theme } from './theme'
+import { LoadError, Message, PageSkeleton } from './ui'
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const me = useMe()
@@ -18,27 +23,31 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return <Navigate to={`/masuk?next=${encodeURIComponent(pathname + search + hash)}`} replace />
   }
   if (me.data) return children
-  if (!me.isError) return <p className="center muted">Memuat…</p>
-  return <LoadError error={me.error} onRetry={() => me.refetch()} />
+  if (!me.isError) return <PageSkeleton />
+  return <main className="solo"><LoadError error={me.error} onRetry={() => me.refetch()} /></main>
 }
 
-const placeholder = <RequireAuth><Message title="Halaman ini belum tersedia" /></RequireAuth>
+const placeholder = <Message title="Halaman ini belum tersedia" />
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={makeQueryClient()}>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/masuk" element={<Auth key="masuk" mode="masuk" />} />
-          <Route path="/daftar" element={<Auth key="daftar" mode="daftar" />} />
-          <Route path="/" element={<RequireAuth><Home /></RequireAuth>} />
-          <Route path="/w/:id" element={<RequireAuth><Workspace /></RequireAuth>} />
-          <Route path="/undang/:token" element={<RequireAuth><Invite /></RequireAuth>} />
-          <Route path="/b/:id" element={placeholder} />
-          <Route path="/b/:id/c/:cardId" element={placeholder} />
-          <Route path="*" element={<Message title="Tidak ditemukan" />} />
-        </Routes>
-      </BrowserRouter>
-    </QueryClientProvider>
+    <MantineProvider theme={theme} defaultColorScheme="light">
+      <QueryClientProvider client={makeQueryClient()}>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/masuk" element={<Auth key="masuk" mode="masuk" />} />
+            <Route path="/daftar" element={<Auth key="daftar" mode="daftar" />} />
+            <Route element={<RequireAuth><Shell /></RequireAuth>}>
+              <Route path="/" element={<Home />} />
+              <Route path="/w/:id" element={<Workspace />} />
+              <Route path="/b/:id" element={placeholder} />
+              <Route path="/b/:id/c/:cardId" element={placeholder} />
+            </Route>
+            <Route path="/undang/:token" element={<RequireAuth><Invite /></RequireAuth>} />
+            <Route path="*" element={<main><Message title="Tidak ditemukan" /></main>} />
+          </Routes>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </MantineProvider>
   </StrictMode>,
 )
