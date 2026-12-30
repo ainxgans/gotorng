@@ -310,6 +310,40 @@ func TestTrustProxy(t *testing.T) {
 	}
 }
 
+func TestLoginNULEmail(t *testing.T) {
+	c := newTestApp(t).client()
+	var out map[string]string
+	code := c.do("POST", "/api/login", creds{"email": "a\x00@b.id", "password": "rahasia123"}, &out)
+	if code != 400 || out["error"] != "Email tidak valid" {
+		t.Fatalf("%d %v", code, out)
+	}
+}
+
+func TestSessionOutdatedHash(t *testing.T) {
+	ta := newTestApp(t)
+	ctx := context.Background()
+	c := ta.user("budi")
+	var old string
+	if err := ta.db.QueryRow(ctx, "SELECT password_hash FROM users WHERE id = $1", c.ID).Scan(&old); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResetPassword(ctx, ta.db, "budi@test.id", "password-baru"); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	err := ta.app.startSession(w, httptest.NewRequest("POST", "/", nil), c.ID, old)
+	if err != errBadLogin || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("%v, cookie %v", err, w.Result().Cookies())
+	}
+	var n int
+	if err := ta.db.QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("sessions: %d", n)
+	}
+}
+
 func TestResetPassword(t *testing.T) {
 	ta := newTestApp(t)
 	ctx := context.Background()

@@ -46,6 +46,13 @@ func (a *App) Handler() http.Handler {
 	mux.Handle("POST /api/login", a.handle(a.login))
 	mux.Handle("POST /api/logout", a.handle(a.logout))
 	mux.Handle("GET /api/me", a.authed(a.me))
+	mux.Handle("GET /api/workspaces", a.authed(a.listWorkspaces))
+	mux.Handle("POST /api/workspaces", a.authed(a.createWorkspace))
+	mux.Handle("GET /api/workspaces/{id}", a.authed(a.getWorkspace))
+	mux.Handle("POST /api/workspaces/{id}/invite", a.authed(a.rotateInvite))
+	mux.Handle("DELETE /api/workspaces/{id}/members/{userId}", a.authed(a.deleteMember))
+	mux.Handle("GET /api/invites/{token}", a.authed(a.getInvite))
+	mux.Handle("POST /api/invites/{token}", a.authed(a.acceptInvite))
 	mux.Handle("/", http.HandlerFunc(a.serveStatic))
 
 	csrf := http.NewCrossOriginProtection()
