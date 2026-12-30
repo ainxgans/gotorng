@@ -1,0 +1,341 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func wsPath(id int64) string { return fmt.Sprintf("/api/workspaces/%d", id) }
+
+func memberPath(ws, user int64) string { return fmt.Sprintf("%s/members/%d", wsPath(ws), user) }
+
+func (ta *testApp) token(ws int64) string {
+	ta.t.Helper()
+	var s string
+	ta.scan(&s, `SELECT invite_token FROM workspaces WHERE id = $1`, ws)
+	return s
+}
+
+func (ta *testApp) scan(dst any, sql string, args ...any) {
+	ta.t.Helper()
+	if err := ta.db.QueryRow(context.Background(), sql, args...).Scan(dst); err != nil {
+		ta.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func (ta *testApp) members(ws int64) (n int) {
+	ta.t.Helper()
+	ta.scan(&n, `SELECT count(*) FROM workspace_members WHERE workspace_id = $1`, ws)
+	return n
+}
+
+// card menyisipkan board, list, dan card yang ditugaskan ke assignee.
+func (ta *testApp) card(ws, assignee int64) (id int64) {
+	ta.t.Helper()
+	ta.scan(&id, `WITH b AS (INSERT INTO boards (workspace_id, name) VALUES ($1, 'B') RETURNING id),
+		l AS (INSERT INTO lists (board_id, name, position) SELECT id, 'L', 0 FROM b RETURNING id)
+		INSERT INTO cards (list_id, title, assignee_id, position) SELECT id, 'C', $2, 0 FROM l RETURNING id`, ws, assignee)
+	return id
+}
+
+func (ta *testApp) assignee(card int64) (assignee *int64, version int) {
+	ta.t.Helper()
+	err := ta.db.QueryRow(context.Background(), `SELECT assignee_id, version FROM cards WHERE id = $1`, card).Scan(&assignee, &version)
+	if err != nil {
+		ta.t.Fatal(err)
+	}
+	return assignee, version
+}
+
+func expect(t *testing.T, c *testClient, method, path string, body any, want int) {
+	t.Helper()
+	if code := c.do(method, path, body, nil); code != want {
+		t.Errorf("%s %s: status %d, mau %d", method, path, code, want)
+	}
+}
+
+func getJSON(t *testing.T, c *testClient, method, path string, body any, want int) string {
+	t.Helper()
+	var raw json.RawMessage
+	if code := c.do(method, path, body, &raw); code != want {
+		t.Fatalf("%s %s: status %d, mau %d", method, path, code, want)
+	}
+	return string(raw)
+}
+
+func TestWorkspaceCreateAndList(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+
+	if got := getJSON(t, ani, "GET", "/api/workspaces", nil, 200); got != `[]` {
+		t.Errorf("daftar kosong = %s", got)
+	}
+	got := getJSON(t, ani, "POST", "/api/workspaces", map[string]string{"name": "  Satu  "}, 201)
+	var first struct{ ID int64 }
+	if err := json.Unmarshal([]byte(got), &first); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf(`{"id":%d,"name":"Satu","role":"owner","boards":[]}`, first.ID); got != want {
+		t.Errorf("create = %s, mau %s", got, want)
+	}
+	second := ta.workspace(budi, ani)
+	var b1, b2 int64
+	ta.scan(&b1, `INSERT INTO boards (workspace_id, name) VALUES ($1, 'Z') RETURNING id`, first.ID)
+	ta.scan(&b2, `INSERT INTO boards (workspace_id, name) VALUES ($1, 'A') RETURNING id`, first.ID)
+
+	want := fmt.Sprintf(`[{"id":%d,"name":"Satu","role":"owner","boards":[{"id":%d,"name":"Z"},{"id":%d,"name":"A"}]},`+
+		`{"id":%d,"name":"Tim","role":"member","boards":[]}]`, first.ID, b1, b2, second)
+	if got := getJSON(t, ani, "GET", "/api/workspaces", nil, 200); got != want {
+		t.Errorf("list = %s, mau %s", got, want)
+	}
+
+	for _, name := range []string{"   ", strings.Repeat("a", 101), "a\x00b"} {
+		expect(t, ani, "POST", "/api/workspaces", map[string]string{"name": name}, 400)
+	}
+	expect(t, ta.client(), "GET", "/api/workspaces", nil, http.StatusUnauthorized)
+}
+
+func TestWorkspaceMembersOrder(t *testing.T) {
+	ta := newTestApp(t)
+	zaki, budi, ani := ta.user("zaki"), ta.user("budi"), ta.user("ani")
+	ws := ta.workspace(zaki, budi, ani)
+
+	want := fmt.Sprintf(`{"id":%d,"name":"Tim","role":"member","members":[`+
+		`{"id":%d,"name":"zaki","email":"zaki@test.id","role":"owner"},`+
+		`{"id":%d,"name":"ani","email":"ani@test.id","role":"member"},`+
+		`{"id":%d,"name":"budi","email":"budi@test.id","role":"member"}]}`, ws, zaki.ID, ani.ID, budi.ID)
+	if got := getJSON(t, budi, "GET", wsPath(ws), nil, 200); got != want {
+		t.Errorf("detail = %s, mau %s", got, want)
+	}
+}
+
+func TestInviteFlow(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+	ws := ta.workspace(ani)
+	path := "/api/invites/" + ta.token(ws)
+
+	want := fmt.Sprintf(`{"workspaceId":%d,"workspaceName":"Tim","alreadyMember":false}`, ws)
+	if got := getJSON(t, budi, "GET", path, nil, 200); got != want {
+		t.Errorf("GET undangan = %s, mau %s", got, want)
+	}
+	if n := ta.members(ws); n != 1 {
+		t.Fatalf("GET menambah anggota: %d", n)
+	}
+	if got, want := getJSON(t, budi, "POST", path, nil, 200), fmt.Sprintf(`{"workspaceId":%d}`, ws); got != want {
+		t.Errorf("POST undangan = %s, mau %s", got, want)
+	}
+	var role string
+	ta.scan(&role, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, ws, budi.ID)
+	if role != "member" {
+		t.Errorf("role = %s", role)
+	}
+	if got := getJSON(t, budi, "GET", path, nil, 200); !strings.Contains(got, `"alreadyMember":true`) {
+		t.Errorf("sesudah gabung = %s", got)
+	}
+
+	expect(t, ta.client(), "GET", path, nil, 401)
+	expect(t, ta.client(), "POST", path, nil, 401)
+	for _, bad := range []string{"tidakada", "AAAAAAAAAAAAAAAAAAAAAA", "%00", "%ff", strings.Repeat("a", 500)} {
+		expect(t, budi, "GET", "/api/invites/"+bad, nil, 404)
+		expect(t, budi, "POST", "/api/invites/"+bad, nil, 404)
+	}
+}
+
+func TestInviteIdempotent(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+	ws := ta.workspace(ani, budi)
+	path := "/api/invites/" + ta.token(ws)
+
+	expect(t, ani, "POST", path, nil, 200)
+	expect(t, budi, "POST", path, nil, 200)
+	var role string
+	ta.scan(&role, `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, ws, ani.ID)
+	if role != "owner" || ta.members(ws) != 2 {
+		t.Errorf("role owner = %s, anggota = %d", role, ta.members(ws))
+	}
+}
+
+func TestInviteConcurrentJoin(t *testing.T) {
+	ta := newTestApp(t)
+	ani := ta.user("ani")
+	ws := ta.workspace(ani)
+	url := ta.url + "/api/invites/" + ta.token(ws)
+	budi := ta.user("budi")
+
+	for range 10 {
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				res, err := budi.http.Post(url, "", nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				res.Body.Close()
+				if res.StatusCode != 200 {
+					t.Errorf("status %d", res.StatusCode)
+				}
+			})
+		}
+		wg.Wait()
+		if n := ta.members(ws); n != 2 {
+			t.Fatalf("anggota = %d", n)
+		}
+		expect(t, budi, "DELETE", memberPath(ws, budi.ID), nil, 204)
+	}
+}
+
+func TestInviteTokenOwnerOnly(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+	ws := ta.workspace(ani, budi)
+
+	if got := getJSON(t, ani, "GET", wsPath(ws), nil, 200); !strings.Contains(got, `"inviteToken":"`+ta.token(ws)+`"`) {
+		t.Errorf("owner tidak melihat token: %s", got)
+	}
+	if got := getJSON(t, budi, "GET", wsPath(ws), nil, 200); strings.Contains(got, "inviteToken") {
+		t.Errorf("member melihat token: %s", got)
+	}
+	before := ta.token(ws)
+	got := getJSON(t, budi, "POST", wsPath(ws)+"/invite", nil, 403)
+	if got != `{"error":"Hanya owner yang boleh melakukan ini"}` || ta.token(ws) != before {
+		t.Errorf("rotate oleh member: %s", got)
+	}
+}
+
+func TestRotateInvite(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+	ws := ta.workspace(ani)
+	old := ta.token(ws)
+
+	var out struct{ InviteToken string }
+	if code := ani.do("POST", wsPath(ws)+"/invite", nil, &out); code != 200 {
+		t.Fatalf("rotate: %d", code)
+	}
+	if len(out.InviteToken) != 22 || out.InviteToken == old || out.InviteToken != ta.token(ws) {
+		t.Fatalf("token baru %q, lama %q", out.InviteToken, old)
+	}
+	expect(t, budi, "GET", "/api/invites/"+old, nil, 404)
+	expect(t, budi, "POST", "/api/invites/"+old, nil, 404)
+	expect(t, budi, "GET", "/api/invites/"+out.InviteToken, nil, 200)
+	if n := ta.members(ws); n != 1 {
+		t.Errorf("anggota = %d", n)
+	}
+}
+
+func TestWorkspaceOutsider(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi, caca := ta.user("ani"), ta.user("budi"), ta.user("caca")
+	ws := ta.workspace(ani, budi)
+
+	for _, id := range []string{fmt.Sprint(ws), "999999", "abc", "-1"} {
+		expect(t, caca, "GET", "/api/workspaces/"+id, nil, 404)
+		expect(t, caca, "POST", "/api/workspaces/"+id+"/invite", nil, 404)
+		expect(t, caca, "DELETE", fmt.Sprintf("/api/workspaces/%s/members/%d", id, budi.ID), nil, 404)
+	}
+	expect(t, caca, "DELETE", memberPath(ws, caca.ID), nil, 404)
+	if n := ta.members(ws); n != 2 {
+		t.Errorf("anggota = %d", n)
+	}
+}
+
+func TestRemoveMember(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi, caca, dodi := ta.user("ani"), ta.user("budi"), ta.user("caca"), ta.user("dodi")
+	ws := ta.workspace(ani, budi, caca)
+
+	expect(t, budi, "DELETE", memberPath(ws, caca.ID), nil, 403)
+	expect(t, budi, "DELETE", memberPath(ws, ani.ID), nil, 403)
+	expect(t, budi, "DELETE", memberPath(ws, dodi.ID), nil, 403)
+	expect(t, budi, "DELETE", memberPath(ws, 999999), nil, 403)
+	expect(t, ani, "DELETE", memberPath(ws, ani.ID), nil, 400)
+	expect(t, ani, "DELETE", memberPath(ws, dodi.ID), nil, 404)
+	expect(t, ani, "DELETE", wsPath(ws)+"/members/abc", nil, 404)
+	if n := ta.members(ws); n != 3 {
+		t.Fatalf("anggota = %d", n)
+	}
+
+	expect(t, ani, "DELETE", memberPath(ws, budi.ID), nil, 204)
+	expect(t, budi, "GET", wsPath(ws), nil, 404)
+	expect(t, caca, "DELETE", memberPath(ws, caca.ID), nil, 204)
+	expect(t, caca, "GET", wsPath(ws), nil, 404)
+	if n := ta.members(ws); n != 1 {
+		t.Errorf("anggota = %d", n)
+	}
+}
+
+func TestRemoveUnassigns(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+	ws, other := ta.workspace(ani, budi), ta.workspace(ani, budi)
+	mine, mine2 := ta.card(ws, budi.ID), ta.card(ws, budi.ID)
+	owners, elsewhere := ta.card(ws, ani.ID), ta.card(other, budi.ID)
+
+	expect(t, ani, "DELETE", memberPath(ws, budi.ID), nil, 204)
+
+	for _, id := range []int64{mine, mine2} {
+		if a, v := ta.assignee(id); a != nil || v != 2 {
+			t.Errorf("card %d: assignee %v, version %d", id, a, v)
+		}
+	}
+	for id, want := range map[int64]int64{owners: ani.ID, elsewhere: budi.ID} {
+		if a, v := ta.assignee(id); !reflect.DeepEqual(a, &want) || v != 1 {
+			t.Errorf("card %d ikut berubah: assignee %v, version %d", id, a, v)
+		}
+	}
+}
+
+// Urutan lock: selama baris board ditahan, baris keanggotaan belum boleh terkunci.
+func TestRemoveLocksBoardsFirst(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+	ws := ta.workspace(ani, budi)
+	ta.card(ws, budi.ID)
+
+	ctx := context.Background()
+	tx, err := ta.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM boards WHERE workspace_id = $1 FOR UPDATE`, ws); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest("DELETE", ta.url+memberPath(ws, budi.ID), nil)
+		res, err := ani.http.Do(req)
+		if err != nil {
+			done <- 0
+			return
+		}
+		res.Body.Close()
+		done <- res.StatusCode
+	}()
+
+	select {
+	case code := <-done:
+		t.Fatalf("hapus anggota tidak menunggu lock board: %d", code)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM workspace_members WHERE workspace_id = $1 FOR UPDATE NOWAIT`, ws); err != nil {
+		t.Fatalf("keanggotaan terkunci sebelum board: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-done; code != 204 {
+		t.Errorf("status %d", code)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -130,4 +131,25 @@ func (c *testClient) do(method, path string, body, out any) int {
 		}
 	}
 	return res.StatusCode
+}
+
+// workspace membuat workspace milik owner lalu memasukkan members lewat link undangan.
+func (ta *testApp) workspace(owner *testClient, members ...*testClient) int64 {
+	ta.t.Helper()
+	var created, detail struct {
+		ID          int64
+		InviteToken string
+	}
+	if code := owner.do("POST", "/api/workspaces", map[string]string{"name": "Tim"}, &created); code != 201 {
+		ta.t.Fatalf("buat workspace: %d", code)
+	}
+	if code := owner.do("GET", fmt.Sprintf("/api/workspaces/%d", created.ID), nil, &detail); code != 200 {
+		ta.t.Fatalf("detail workspace: %d", code)
+	}
+	for _, m := range members {
+		if code := m.do("POST", "/api/invites/"+detail.InviteToken, nil, nil); code != 200 {
+			ta.t.Fatalf("gabung workspace: %d", code)
+		}
+	}
+	return created.ID
 }
