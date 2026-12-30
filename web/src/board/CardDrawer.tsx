@@ -104,6 +104,8 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   const closeButton = useRef<HTMLButtonElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
   const commentInput = useRef<HTMLTextAreaElement>(null)
+  const assigneeInput = useRef<HTMLInputElement>(null)
+  const dueInput = useRef<HTMLButtonElement>(null)
   const [confirming, setConfirming] = useState(false)
 
   const latest = () => client.getQueryData<CardDetail>(queryKey)?.card ?? card
@@ -465,11 +467,14 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                 onChange={(v) => { if (v && Number(v) !== listId) onMove(Number(v)) }}
               />
               <Select
+                ref={assigneeInput}
                 label="Penanggung jawab"
                 placeholder="Belum ada"
                 clearable
                 allowDeselect={false}
-                clearButtonProps={{ 'aria-label': 'Hapus penanggung jawab' }}
+                // Harus undefined: focus trap Mantine juga melewati aria-hidden="false".
+                clearButtonProps={{ 'aria-label': 'Hapus penanggung jawab', 'aria-hidden': undefined, tabIndex: 0 }}
+                onClear={() => assigneeInput.current?.focus()}
                 data={board.members.map((m) => ({ value: String(m.id), label: m.name }))}
                 value={values.assigneeId === null ? null : String(values.assigneeId)}
                 leftSection={values.assigneeId !== null && <Person id={values.assigneeId} name={memberName(values.assigneeId)} size={20} aria-hidden />}
@@ -481,6 +486,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               {conflict('assigneeId', memberName(card.assigneeId))}
               {fieldError('assigneeId')}
               <DatePickerInput
+                ref={dueInput}
                 label="Deadline"
                 placeholder="Belum ada"
                 locale="id"
@@ -494,7 +500,10 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                 }}
                 leftSection={<IconCalendarEvent size={16} />}
                 value={values.dueDate}
-                onChange={(v) => pick('dueDate', v)}
+                onChange={(v) => {
+                  pick('dueDate', v)
+                  if (v === null) dueInput.current?.focus() // tombol hapusnya ikut hilang
+                }}
               />
               {conflict('dueDate', card.dueDate ? dateText.format(new Date(card.dueDate)) : 'Belum ada')}
               {fieldError('dueDate')}

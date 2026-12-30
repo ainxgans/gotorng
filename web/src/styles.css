@@ -29,6 +29,8 @@ h1, h2 { text-wrap: balance; letter-spacing: -0.015em; }
 .boardcard:hover { border-color: var(--mantine-color-hutan-5); }
 .mini { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; height: 84px; margin: 16px 0; padding: 8px; background: var(--lane); border-radius: 6px; overflow: hidden; }
 .mini div { display: grid; gap: 4px; align-content: start; }
+.mini.empty { flex: 1; height: auto; min-height: calc(100px + var(--mantine-font-size-sm) * var(--mantine-line-height-sm)); margin-bottom: 0; place-content: center; grid-auto-columns: auto; }
+.chevron { flex: none; }
 .mini i { height: 8px; border-radius: 2px; background: var(--c); }
 .newboard { display: grid; place-content: center; justify-items: center; gap: 6px; min-height: 130px; border: 1.5px dashed var(--mantine-color-dimmed); border-radius: 8px; color: var(--mantine-color-dimmed); }
 .newboard:hover { background: var(--lane); }

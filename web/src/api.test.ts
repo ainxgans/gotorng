@@ -48,7 +48,7 @@ test('server tidak terjangkau atau balasan bukan JSON memberi pesan yang jelas',
 })
 
 test('401 dari query atau mutation mana pun mengosongkan me', async () => {
-  respond(401, '{"error":"Silakan login terlebih dahulu"}')
+  respond(401, '{"error":"Silakan masuk terlebih dahulu"}')
   const client = makeQueryClient()
   const run = [
     () => client.fetchQuery({ queryKey: ['x'], queryFn: () => api('/api/x') }),

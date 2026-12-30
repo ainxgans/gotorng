@@ -179,7 +179,7 @@ func readCardEdit(w http.ResponseWriter, r *http.Request) (cardEdit, error) {
 	in.Title, in.Description = &title, &desc
 	if d := in.DueDate.Value; d != nil {
 		if !validDate(*d) {
-			return in, apiError{http.StatusBadRequest, "Tanggal jatuh tempo tidak valid"}
+			return in, apiError{http.StatusBadRequest, "Deadline tidak valid"}
 		}
 	}
 	return in, nil

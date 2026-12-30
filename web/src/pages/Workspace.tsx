@@ -6,6 +6,7 @@ import { useRef, type RefObject } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { api, ApiError, useMe } from '../api'
 import { Person } from '../Person'
+import { membersLabel } from '../theme'
 import type { Member, WorkspaceDetail, WorkspaceSummary } from '../types'
 import { ConfirmButton, ErrorText, LoadError, Message } from '../ui'
 
@@ -35,7 +36,7 @@ export default function Workspace() {
       {ws && (
         <Stack gap="lg">
           <div>
-            <Text size="xs" c="dimmed" fw={600}>Anggota dan undangan</Text>
+            <Text size="xs" c="dimmed" fw={600}>{membersLabel(ws.role)}</Text>
             <Title order={1} size={28}>{ws.name}</Title>
           </div>
           {ws.inviteToken && <InviteLink ws={ws} token={ws.inviteToken} />}
@@ -72,7 +73,7 @@ function InviteLink({ ws, token }: { ws: WorkspaceDetail; token: string }) {
     <Paper withBorder p="lg" component="section" aria-labelledby="invite">
       <Stack gap="sm">
         <Title order={2} size="h5" id="invite">Link undangan</Title>
-        <Text size="sm" c="dimmed" id="invite-hint">Siapa pun yang punya link ini bisa bergabung sebagai member.</Text>
+        <Text size="sm" c="dimmed" id="invite-hint">Siapa pun yang punya link ini bisa bergabung sebagai anggota.</Text>
         <Group gap="xs">
           <TextInput readOnly flex="1 1 220px" value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Link undangan" aria-describedby="invite-hint" />
           <Button onClick={() => copy.copy(link)} leftSection={copy.copied ? <IconCheck size={16} /> : <IconCopy size={16} />}>

@@ -5,7 +5,7 @@ import { useState, type CSSProperties } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, useWorkspaces } from '../api'
 import { Person } from '../Person'
-import { listColor } from '../theme'
+import { listColor, membersLabel } from '../theme'
 import type { BoardSummary, WorkspaceSummary } from '../types'
 import { LoadError, NameForm } from '../ui'
 
@@ -54,8 +54,8 @@ export default function Home() {
                 <Avatar size={28} radius={8}>+{ws.members.length - shownMembers}</Avatar>
               )}
             </Avatar.Group>
-            <Button component={Link} to={`/w/${ws.id}`} ml="auto" size="xs" variant="subtle" color="gray" className="meta" leftSection={<IconUsers size={15} />} aria-label={`Anggota dan undangan ${ws.name}`}>
-              Anggota dan undangan
+            <Button component={Link} to={`/w/${ws.id}`} ml="auto" size="xs" variant="subtle" color="gray" className="meta" leftSection={<IconUsers size={15} />} aria-label={`${membersLabel(ws.role)} ${ws.name}`}>
+              {membersLabel(ws.role)}
             </Button>
           </Group>
           {ws.boards.length === 0 && <Text size="sm" c="dimmed" mb="sm">Belum ada board di workspace ini.</Text>}
@@ -101,24 +101,32 @@ function BoardCard({ board }: { board: BoardSummary }) {
     <Card component={Link} to={`/b/${board.id}`} className="boardcard" p="lg">
       <Group justify="space-between" wrap="nowrap">
         <Text fw={700} size="md">{board.name}</Text>
-        <IconChevronRight size={18} className="meta" aria-hidden="true" />
+        <IconChevronRight size={18} className="meta chevron" aria-hidden="true" />
       </Group>
-      <div className="mini" aria-hidden="true">
-        {lists.map((list, i) => {
-          const color = listColor(i, lists.length)
-          return (
-            <div key={i} style={{ '--c': `var(--mantine-color-${color}-${color === 'gray' ? 4 : 5})` } as CSSProperties}>
-              {Array.from({ length: Math.min(list.cardCount, shownBars) }, (_, k) => <i key={k} />)}
-            </div>
-          )
-        })}
-      </div>
-      <Group justify="space-between">
-        <Text size="sm" c="dimmed">
-          {total === 0 ? 'Belum ada card' : lists.length > 1 ? `${done} dari ${total} selesai` : `${total} card`}
-        </Text>
-        {overdueCount > 0 && <Badge color="red" variant="light" radius="sm" tt="none">{overdueCount} terlambat</Badge>}
-      </Group>
+      {total === 0 ? (
+        <div className="mini empty">
+          <Text size="sm" c="dimmed">Belum ada card</Text>
+        </div>
+      ) : (
+        <>
+          <div className="mini" aria-hidden="true">
+            {lists.map((list, i) => {
+              const color = listColor(i, lists.length)
+              return (
+                <div key={i} style={{ '--c': `var(--mantine-color-${color}-${color === 'gray' ? 4 : 5})` } as CSSProperties}>
+                  {Array.from({ length: Math.min(list.cardCount, shownBars) }, (_, k) => <i key={k} />)}
+                </div>
+              )
+            })}
+          </div>
+          <Group justify="space-between">
+            <Text size="sm" c="dimmed">
+              {lists.length > 1 ? `${done} dari ${total} selesai` : `${total} card`}
+            </Text>
+            {overdueCount > 0 && <Badge color="red" variant="light" radius="sm" tt="none">{overdueCount} terlambat</Badge>}
+          </Group>
+        </>
+      )}
     </Card>
   )
 }

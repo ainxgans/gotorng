@@ -342,7 +342,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
           <Box miw={0}>
             <Text size="xs" c="dimmed" fw={600} truncate>{board.workspaceName}</Text>
             <Group gap={6} wrap="nowrap">
-              <Title order={1} className="boardtitle" ref={heading} tabIndex={-1}>{board.name}</Title>
+              <Title order={1} className="boardtitle" lineClamp={2} title={board.name} ref={heading} tabIndex={-1}>{board.name}</Title>
               <Menu position="bottom-start">
                 <Menu.Target>
                   <ActionIcon variant="subtle" color="gray" aria-label="Menu board" flex="none"><IconDots size={18} /></ActionIcon>

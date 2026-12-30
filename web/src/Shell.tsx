@@ -8,6 +8,7 @@ import { flushSync } from 'react-dom'
 import { Link, Outlet, useLocation } from 'react-router'
 import { useLogout, useMe, useWorkspaces } from './api'
 import { Person } from './Person'
+import { membersLabel } from './theme'
 import { Logo, PageSkeleton, RouteBoundary } from './ui'
 
 export default function Shell() {
@@ -103,7 +104,7 @@ function Sidebar({ pathname }: { pathname: string }) {
           <Box key={w.id} mb="md">
             <Group justify="space-between" wrap="nowrap" px={12} mb={4}>
               <Text size="xs" fw={600} className="faint" truncate>{w.name}</Text>
-              <ActionIcon component={Link} to={`/w/${w.id}`} size="sm" variant="subtle" className="onDark" aria-label={`Pengaturan ${w.name}`}>
+              <ActionIcon component={Link} to={`/w/${w.id}`} size="sm" variant="subtle" className="onDark" aria-label={`${membersLabel(w.role)} ${w.name}`}>
                 <IconSettings size={14} />
               </ActionIcon>
             </Group>

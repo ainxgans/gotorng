@@ -28,7 +28,7 @@ const (
 )
 
 var (
-	errUnauthorized = apiError{http.StatusUnauthorized, "Silakan login terlebih dahulu"}
+	errUnauthorized = apiError{http.StatusUnauthorized, "Silakan masuk terlebih dahulu"}
 	errBadLogin     = apiError{http.StatusUnauthorized, "Email atau password salah"}
 )
 
@@ -212,7 +212,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) error {
 	key, now := ip+" "+email, time.Now()
 	// IP dulu: setelah IP penuh, email baru tidak menambah entri di limiter.
 	if !a.ipLimit.allow(ip, now) || !a.loginLimit.allow(key, now) {
-		return apiError{http.StatusTooManyRequests, "Terlalu banyak percobaan login, coba lagi nanti"}
+		return apiError{http.StatusTooManyRequests, "Terlalu banyak percobaan masuk, coba lagi nanti"}
 	}
 
 	var u User

@@ -1,4 +1,5 @@
 import { createTheme, Modal, PasswordInput, TextInput, Tooltip } from '@mantine/core'
+import type { Role } from './types'
 
 const font = "'Instrument Sans Variable', system-ui, sans-serif"
 
@@ -33,3 +34,6 @@ export function listColor(index: number, count: number): string {
   if (count > 1 && index === count - 1) return 'green'
   return first[index] ?? later[index % later.length]
 }
+
+// Hanya owner yang bisa mengundang.
+export const membersLabel = (role: Role) => (role === 'owner' ? 'Anggota dan undangan' : 'Anggota')
