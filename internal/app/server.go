@@ -74,6 +74,8 @@ func (a *App) Handler() http.Handler {
 	mux.Handle("PATCH /api/cards/{id}", a.authed(a.updateCard))
 	mux.Handle("POST /api/cards/{id}/move", a.authed(a.moveCard))
 	mux.Handle("DELETE /api/cards/{id}", a.authed(a.deleteCard))
+	mux.Handle("POST /api/cards/{id}/comments", a.authed(a.createComment))
+	mux.Handle("DELETE /api/comments/{id}", a.authed(a.deleteComment))
 	mux.Handle("/", http.HandlerFunc(a.serveStatic))
 
 	csrf := http.NewCrossOriginProtection()

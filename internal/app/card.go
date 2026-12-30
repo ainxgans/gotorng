@@ -36,7 +36,7 @@ type cardActivity struct {
 
 type cardDetail struct {
 	Card       Card           `json:"card"`
-	Comments   []struct{}     `json:"comments"`
+	Comments   []comment      `json:"comments"`
 	Activities []cardActivity `json:"activities"`
 }
 
@@ -124,7 +124,7 @@ func (a *App) getCard(w http.ResponseWriter, r *http.Request, u User) error {
 }
 
 func (a *App) loadCardDetail(ctx context.Context, id, userID int64) (cardDetail, error) {
-	d := cardDetail{Comments: []struct{}{}}
+	var d cardDetail
 	tx, err := a.snapshot(ctx)
 	if err != nil {
 		return d, err
@@ -135,6 +135,9 @@ func (a *App) loadCardDetail(ctx context.Context, id, userID int64) (cardDetail,
 		return d, err
 	}
 	if d.Card, err = loadCard(ctx, tx, id); err != nil {
+		return d, err
+	}
+	if d.Comments, err = loadComments(ctx, tx, id); err != nil {
 		return d, err
 	}
 	rows, err := tx.Query(ctx, `SELECT a.id, a.kind, a.data, u.name, a.created_at FROM activities a
