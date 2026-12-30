@@ -20,6 +20,8 @@ npm --prefix web run dev           # http://localhost:5173, /api diteruskan ke :
 
 Skema database dibuat dan diperbarui otomatis saat aplikasi mulai.
 
+Password Postgres di `docker-compose.yml` hanya untuk development, dan port-nya hanya terbuka di `127.0.0.1`. Ganti password itu sebelum menyimpan data sungguhan. Mengubah `POSTGRES_PASSWORD` tidak mengubah password pada volume yang sudah ada; ubah juga di database (`ALTER USER gotong PASSWORD '...'`).
+
 Pemeriksaan (test Go memakai Postgres di atas):
 
 ```sh
@@ -34,10 +36,13 @@ npm --prefix web run lint
 npm --prefix web ci
 npm --prefix web run build         # wajib sebelum go build, hasilnya di-embed
 go build -o gotong .
-APP_ENV=production DATABASE_URL='postgres://user:password@host:5432/gotong' ./gotong
+APP_ENV=production TRUST_PROXY=true ADDR=127.0.0.1:8080 \
+  DATABASE_URL='postgres://user:password@host:5432/gotong' ./gotong
 ```
 
 Jalankan di belakang reverse proxy dengan HTTPS dan HTTP/2. Dengan `APP_ENV=production` cookie session hanya dikirim lewat HTTPS, jadi login tidak akan berfungsi lewat HTTP biasa. Proxy tidak boleh mem-buffer atau memutus cepat `/api/boards/{id}/events` (SSE).
+
+Proxy harus mengisi `X-Forwarded-For`. Tanpa `TRUST_PROXY=true`, semua orang terbaca memakai IP proxy, jadi satu tim berbagi satu batas login dan siapa pun bisa mengunci semuanya. `ADDR=127.0.0.1:8080` diperlukan karena request yang langsung ke aplikasi bisa memalsukan header itu. Kalau proxy ada di host lain, pakai alamat yang bisa dijangkaunya dan batasi port itu dengan firewall agar hanya proxy yang bisa masuk.
 
 ### Variabel lingkungan
 
@@ -46,7 +51,7 @@ Jalankan di belakang reverse proxy dengan HTTPS dan HTTP/2. Dengan `APP_ENV=prod
 | `DATABASE_URL` | `postgres://gotong:gotong@localhost:5433/gotong` | Koneksi Postgres |
 | `ADDR` | `:8080` | Alamat listen |
 | `APP_ENV` | kosong | `production` membuat cookie `Secure` |
-| `TRUST_PROXY` | kosong | `true` membaca IP klien dari `X-Forwarded-For` untuk batas login. Aktifkan hanya di belakang proxy yang mengisi header itu |
+| `TRUST_PROXY` | kosong | `true` membaca IP klien dari `X-Forwarded-For` untuk batas login. Aktifkan hanya di belakang proxy yang mengisi header itu, dan hanya kalau aplikasi tidak bisa diakses langsung |
 | `TEST_DATABASE_URL` | sama dengan default `DATABASE_URL` | Hanya untuk test Go |
 
 ## Reset password
