@@ -1,5 +1,5 @@
-:root { --ground: #eef2ee; --lane: #e2e8e2; --paper: #fff; --edge: #d3dbd4; }
-:root[data-mantine-color-scheme='dark'] { --ground: #121715; --lane: #1a211e; --paper: #242d29; --edge: #34403b; }
+:root { --ground: #eef2ee; --lane: #e2e8e2; --paper: #fff; --edge: #d3dbd4; --kilat: #ffe7a3; }
+:root[data-mantine-color-scheme='dark'] { --ground: #121715; --lane: #1a211e; --paper: #242d29; --edge: #34403b; --kilat: #4d3b0c; }
 :root[data-mantine-color-scheme='light'] { --mantine-color-dimmed: #56645c; --mantine-color-text: #14201a; }
 :root[data-mantine-color-scheme='dark'] { --mantine-color-dimmed: #a5b5ac; --mantine-color-text: #e4ece7; --mantine-color-body: #1d2522; }
 body { background: var(--ground); overflow-wrap: anywhere; }
@@ -43,6 +43,7 @@ h1, h2 { text-wrap: balance; letter-spacing: -0.015em; }
 .boardhead { background: var(--paper); border-bottom: 1px solid var(--edge); }
 .boardtitle { font-size: 26px; line-height: 1.2; }
 .live { width: 8px; height: 8px; border-radius: 50%; background: var(--mantine-color-green-6); }
+.reconnect:empty { position: absolute; }
 .lanerow { padding: 16px 20px 20px; }
 .col { flex: 1 0 262px; max-width: 330px; background: var(--lane); border-radius: 12px; border-top: 4px solid var(--c); }
 .colhead { padding: 10px 8px 8px 14px; }
@@ -83,6 +84,8 @@ h1, h2 { text-wrap: balance; letter-spacing: -0.015em; }
 .cardslot:hover .card { border-color: var(--mantine-color-hutan-5); }
 .cardslot:hover .card[data-late] { border-left-color: var(--mantine-color-red-6); }
 .card[data-lifted] { cursor: grabbing; rotate: 2deg; box-shadow: 0 12px 28px rgb(12 43 32 / 0.28); }
+.card[data-flash] { animation: flash 2.4s ease-out; }
+@keyframes flash { from { background: var(--kilat); } }
 .emptylane { padding: 18px 10px; border: 1.5px dashed var(--edge); border-radius: 8px; }
 .newlist { flex: 0 0 276px; padding-right: 14px; }
 
@@ -96,4 +99,5 @@ h1, h2 { text-wrap: balance; letter-spacing: -0.015em; }
 }
 @media (prefers-reduced-motion: reduce) {
   .card[data-lifted] { rotate: none; }
+  .card[data-flash] { animation: none; background: var(--kilat); }
 }

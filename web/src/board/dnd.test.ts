@@ -1,7 +1,7 @@
 import { MutationObserver, QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import type { Board, BoardCard, BoardList } from '../types'
-import { applyMove, dropCard, moveCard, moveList, nextId, replay, type Move } from './dnd'
+import { applyMove, dropCard, moveCard, movedByOthers, moveList, nextId, replay, type Move } from './dnd'
 
 const card = (id: number): BoardCard => ({ id, title: `c${id}`, assigneeId: null, dueDate: null, commentCount: 0, hasDescription: false })
 
@@ -156,5 +156,41 @@ describe('antrean mutasi dengan scope', () => {
     const pending = client.getMutationCache().findAll({ mutationKey: ['move', 7], status: 'pending' })
     expect(pending.map((m) => m.state.variables)).toEqual([1, 2, 3])
     expect(sent).toEqual([1])
+  })
+})
+
+describe('movedByOthers', () => {
+  // Sama seperti layar: tampilan = data server ditambah gerakan yang masih dikirim.
+  const shown = (server: Board, pending: Move[] = []) => ({ board: server, view: replay(server, pending) })
+  const mine: Move = { cardId: 1, listId: 20, beforeCardId: null }
+  const lit = (before: ReturnType<typeof shown> | undefined, after: Board, pending: Move[] = []) =>
+    movedByOthers(before, replay(after, pending), pending)
+
+  it('menyorot card yang dipindah orang lain ke list lain', () => {
+    expect(lit(shown(board([1, 2], [])), board([2], [1]))).toEqual([1])
+  })
+
+  it('tidak menyorot muat pertama, card baru, card terhapus, atau urutan dalam list', () => {
+    expect(lit(undefined, board([1], [2]))).toEqual([])
+    expect(lit(shown(board([1], [])), board([1], [2]))).toEqual([])
+    expect(lit(shown(board([1, 2], [])), board([1], []))).toEqual([])
+    expect(lit(shown(board([1, 2], [])), board([2, 1], []))).toEqual([])
+  })
+
+  it('tidak menyorot gerakan sendiri: baru dikirim, terkonfirmasi, refetch, atau gagal', () => {
+    const start = board([1, 2], [])
+    const moved = board([2], [1])
+    expect(lit(shown(start), start, [mine])).toEqual([])
+    expect(lit(shown(start, [mine]), moved, [mine])).toEqual([])
+    // Konfirmasi: cache dan antrean berubah bersamaan.
+    expect(lit(shown(start, [mine]), moved)).toEqual([])
+    expect(lit(shown(moved), board([2], [1]))).toEqual([])
+    expect(lit(shown(start, [mine]), start)).toEqual([])
+  })
+
+  it('memisahkan gerakan sendiri dan orang lain dalam satu refetch', () => {
+    const before = shown(board([1, 2], [], []), [mine])
+    expect(lit(before, board([], [1], [2]), [mine])).toEqual([2])
+    expect(lit(before, board([], [1], [2]))).toEqual([2])
   })
 })

@@ -63,3 +63,8 @@ export interface Board {
   members: { id: number; name: string }[]
   lists: BoardList[]
 }
+
+export interface OnlineUser {
+  id: number
+  name: string
+}

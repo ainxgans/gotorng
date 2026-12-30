@@ -13,11 +13,11 @@ const dueClass = { late: undefined, today: 'today', normal: 'quiet' }
 
 type Names = Map<number, string>
 
-export function CardFace({ card, done, today, names, lifted }: { card: BoardCard; done: boolean; today: string; names: Names; lifted?: boolean }) {
+export function CardFace({ card, done, today, names, lifted, flash }: { card: BoardCard; done: boolean; today: string; names: Names; lifted?: boolean; flash?: boolean }) {
   const due = !done && card.dueDate ? dueLabel(card.dueDate, today) : null
   const hasMeta = !done || card.assigneeId !== null || card.hasDescription || card.commentCount > 0
   return (
-    <Paper className="card" data-lifted={lifted || undefined} data-late={due?.tone === 'late' || undefined} p="sm">
+    <Paper className="card" data-lifted={lifted || undefined} data-flash={flash || undefined} data-late={due?.tone === 'late' || undefined} p="sm">
       <Text fw={600} size="sm" lh={1.35} c={done ? 'dimmed' : undefined}>{card.title}</Text>
       {hasMeta && (
         <Group gap={8} mt={10} mih={26} wrap="nowrap" className="cardmeta">
@@ -83,7 +83,7 @@ export function QuickAdd({ label, placeholder, maxLength, onAdd, onClose }: {
   )
 }
 
-export function ListColumn({ list, cards, color, done, today, names, dragging, holding, onOpen, onAdd, onRename, onDelete }: {
+export function ListColumn({ list, cards, color, done, today, names, dragging, holding, highlighted, onOpen, onAdd, onRename, onDelete }: {
   list: BoardList
   cards: BoardCard[] // yang lolos saringan
   color: string
@@ -92,6 +92,7 @@ export function ListColumn({ list, cards, color, done, today, names, dragging, h
   names: Names
   dragging: 'card' | 'list' | null
   holding: boolean // card yang sedang diseret ada di list ini
+  highlighted: ReadonlySet<number>
   onOpen: (cardId: number) => void
   onAdd: (title: string) => Promise<unknown>
   onRename: () => void
@@ -134,7 +135,7 @@ export function ListColumn({ list, cards, color, done, today, names, dragging, h
       <SortableContext items={cards.map((c) => `c${c.id}`)} strategy={verticalListSortingStrategy}>
         <Stack gap={8} className="cards">
           {cards.map((card) => (
-            <SortableCard key={card.id} card={card} done={done} today={today} names={names} listDragging={dragging === 'list'} onOpen={onOpen} />
+            <SortableCard key={card.id} card={card} flash={highlighted.has(card.id)} done={done} today={today} names={names} listDragging={dragging === 'list'} onOpen={onOpen} />
           ))}
           {cards.length === 0 && !adding && (
             <Text size="sm" c="dimmed" ta="center" className="emptylane">
@@ -156,8 +157,9 @@ export function ListColumn({ list, cards, color, done, today, names, dragging, h
   )
 }
 
-function SortableCard({ card, done, today, names, listDragging, onOpen }: {
+function SortableCard({ card, flash, done, today, names, listDragging, onOpen }: {
   card: BoardCard
+  flash: boolean
   done: boolean
   today: string
   names: Names
@@ -189,7 +191,7 @@ function SortableCard({ card, done, today, names, listDragging, onOpen }: {
         opacity: s.isDragging ? 0.35 : 1,
       }}
     >
-      <CardFace card={card} done={done} today={today} names={names} />
+      <CardFace card={card} done={done} today={today} names={names} flash={flash} />
     </div>
   )
 }

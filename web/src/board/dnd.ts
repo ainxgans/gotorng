@@ -73,3 +73,20 @@ export function dropCard(
   if (before?.id === list.id && nextId(shown(before), cardId) === beforeCardId) return null
   return { cardId, listId: list.id, beforeCardId }
 }
+
+/**
+ * Card yang berpindah list karena orang lain, untuk disorot. `before` adalah data server dan tampilan
+ * terakhir. Card dilewati bila tampilannya sudah di list itu (gerakan sendiri yang terkonfirmasi) atau
+ * perpindahannya dijelaskan oleh antrean sendiri di atas data lama (gerakan baru atau yang masih dikirim).
+ */
+export function movedByOthers(before: { board: Board; view: Board } | undefined, view: Board, pending: Move[]): number[] {
+  if (!before) return []
+  const own = replay(before.board, pending)
+  return view.lists.flatMap((l) =>
+    l.cards
+      .filter((c) => {
+        const was = listOf(before.view, c.id)
+        return was && was.id !== l.id && listOf(own, c.id)?.id !== l.id
+      })
+      .map((c) => c.id))
+}

@@ -8,11 +8,13 @@ import {
 import { SortableContext, arrayMove, horizontalListSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { IconAlertTriangle, IconDots, IconPencil, IconPlus, IconTrash, IconUserOff, IconUserPlus } from '@tabler/icons-react'
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { api, ApiError, localToday } from '../api'
 import { CardFace, ListColumn, QuickAdd } from '../board/ListColumn'
-import { applyMove, dropCard, listOf, moveCard, nextId, replay, type Move } from '../board/dnd'
+import { applyMove, dropCard, listOf, moveCard, movedByOthers, nextId, replay, type Move } from '../board/dnd'
+import { Presence } from '../board/Presence'
+import { useBoardEvents } from '../board/useBoardEvents'
 import { Person } from '../Person'
 import { listColor } from '../theme'
 import type { Board, BoardCard, BoardList, WorkspaceSummary } from '../types'
@@ -27,7 +29,7 @@ function BoardScreen({ id }: { id: number }) {
   const query = useQuery({ queryKey: ['board', id], queryFn: () => api<Board>(`/api/boards/${id}`) })
 
   // 404 didahulukan dari data lama: board yang sudah dihapus tidak boleh terus tampil.
-  if (query.error instanceof ApiError && query.error.status === 404) return <Message title="Tidak ditemukan" />
+  if (query.error instanceof ApiError && query.error.status === 404) return <Message title="Board ini tidak ada atau kamu tidak lagi punya akses." />
 
   const error = query.isError && (
     <Box px="lg" pt="md"><LoadError error={query.error} onRetry={() => query.refetch()} /></Box>
@@ -50,6 +52,27 @@ function BoardSkeleton() {
       </Group>
     </Stack>
   )
+}
+
+// Data selama drag diabaikan; perpindahan orang lain disorot setelah card dilepas.
+function useHighlights(board: Board, view: Board, pending: Move[], dragging: boolean): ReadonlySet<number> {
+  const seen = useRef<{ board: Board; view: Board }>(undefined)
+  const [lit, setLit] = useState<ReadonlySet<number>>(new Set<number>())
+
+  useEffect(() => {
+    if (dragging) return
+    const moved = movedByOthers(seen.current, view, pending)
+    seen.current = { board, view }
+    if (moved.length) setLit((old) => new Set([...old, ...moved]))
+  }, [board, view, pending, dragging])
+
+  useEffect(() => {
+    if (!lit.size) return
+    const timer = window.setTimeout(() => setLit(new Set()), 2400)
+    return () => window.clearTimeout(timer)
+  }, [lit])
+
+  return lit
 }
 
 /**
@@ -171,6 +194,8 @@ function BoardView({ board, error }: { board: Board; error: ReactNode }) {
   const [drag, setDrag] = useState<{ key: UniqueIdentifier; origin: Board; draft: Board } | null>(null)
   const saved = replay(board, pending)
   const view = drag?.draft ?? saved
+  const { online, connected } = useBoardEvents(board.id)
+  const highlighted = useHighlights(board, saved, pending, drag !== null)
 
   const [picked, setWho] = useState<number | null>(null) // 0 berarti belum dipegang
   // Orang yang sudah dikeluarkan tidak punya tombol lagi, jadi saringannya diabaikan.
@@ -298,12 +323,15 @@ function BoardView({ board, error }: { board: Board; error: ReactNode }) {
               </Menu>
             </Group>
           </Box>
-          {board.role === 'owner' && (
-            <>
-              <Button component={Link} to={`/w/${board.workspaceId}`} visibleFrom="sm" flex="none" leftSection={<IconUserPlus size={16} />}>Undang</Button>
-              <ActionIcon component={Link} to={`/w/${board.workspaceId}`} hiddenFrom="sm" size={34} flex="none" aria-label="Undang"><IconUserPlus size={18} /></ActionIcon>
-            </>
-          )}
+          <Group gap="sm" wrap="nowrap" flex="none">
+            <Presence online={online} connected={connected} />
+            {board.role === 'owner' && (
+              <>
+                <Button component={Link} to={`/w/${board.workspaceId}`} visibleFrom="sm" leftSection={<IconUserPlus size={16} />}>Undang</Button>
+                <ActionIcon component={Link} to={`/w/${board.workspaceId}`} hiddenFrom="sm" size={34} aria-label="Undang"><IconUserPlus size={18} /></ActionIcon>
+              </>
+            )}
+          </Group>
         </Group>
         {lists.length > 0 && (
           <Group mt="sm" gap="sm" justify="space-between">
@@ -370,6 +398,7 @@ function BoardView({ board, error }: { board: Board; error: ReactNode }) {
                     names={names}
                     dragging={dragging}
                     holding={held?.id === l.id}
+                    highlighted={highlighted}
                     onOpen={(cardId) => navigate(`/b/${board.id}/c/${cardId}`)}
                     onAdd={(title) => addCard(l.id, title)}
                     onRename={() => setRenaming({ kind: 'list', list: l })}
