@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,16 +29,21 @@ type App struct {
 	db     *pgxpool.Pool
 	static fs.FS
 	cfg    Config
+	hub    *hub
+
+	heartbeat atomic.Int64 // nanodetik; diperkecil hanya oleh test
 
 	ipLimit, loginLimit *limiter
 }
 
 func New(db *pgxpool.Pool, static fs.FS, cfg Config) *App {
-	return &App{
-		db: db, static: static, cfg: cfg,
+	a := &App{
+		db: db, static: static, cfg: cfg, hub: newHub(),
 		ipLimit:    newLimiter(30, 15*time.Minute),
 		loginLimit: newLimiter(5, 15*time.Minute),
 	}
+	a.heartbeat.Store(int64(25 * time.Second))
+	return a
 }
 
 func (a *App) Handler() http.Handler {
@@ -53,6 +60,22 @@ func (a *App) Handler() http.Handler {
 	mux.Handle("DELETE /api/workspaces/{id}/members/{userId}", a.authed(a.deleteMember))
 	mux.Handle("GET /api/invites/{token}", a.authed(a.getInvite))
 	mux.Handle("POST /api/invites/{token}", a.authed(a.acceptInvite))
+	mux.Handle("POST /api/workspaces/{id}/boards", a.authed(a.createBoard))
+	mux.Handle("GET /api/boards/{id}", a.authed(a.getBoard))
+	mux.Handle("PATCH /api/boards/{id}", a.authed(a.renameBoard))
+	mux.Handle("DELETE /api/boards/{id}", a.authed(a.deleteBoard))
+	mux.Handle("GET /api/boards/{id}/events", a.authed(a.boardEvents))
+	mux.Handle("POST /api/boards/{id}/lists", a.authed(a.createList))
+	mux.Handle("PATCH /api/lists/{id}", a.authed(a.renameList))
+	mux.Handle("POST /api/lists/{id}/move", a.authed(a.moveList))
+	mux.Handle("DELETE /api/lists/{id}", a.authed(a.deleteList))
+	mux.Handle("POST /api/lists/{id}/cards", a.authed(a.createCard))
+	mux.Handle("GET /api/cards/{id}", a.authed(a.getCard))
+	mux.Handle("PATCH /api/cards/{id}", a.authed(a.updateCard))
+	mux.Handle("POST /api/cards/{id}/move", a.authed(a.moveCard))
+	mux.Handle("DELETE /api/cards/{id}", a.authed(a.deleteCard))
+	mux.Handle("POST /api/cards/{id}/comments", a.authed(a.createComment))
+	mux.Handle("DELETE /api/comments/{id}", a.authed(a.deleteComment))
 	mux.Handle("/", http.HandlerFunc(a.serveStatic))
 
 	csrf := http.NewCrossOriginProtection()
@@ -146,7 +169,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) error {
 
 // cleanText men-trim s lalu memeriksa panjangnya dalam karakter.
 func cleanText(s, field string, min, max int) (string, error) {
-	s = strings.TrimSpace(s)
+	return checkText(strings.TrimSpace(s), field, min, max)
+}
+
+// cleanBlock untuk Markdown: indentasi baris pertama dipertahankan, hanya baris kosong di awal yang dibuang.
+func cleanBlock(s, field string, min, max int) (string, error) {
+	s = strings.TrimRightFunc(s, unicode.IsSpace)
+	start := len(s) - len(strings.TrimLeftFunc(s, unicode.IsSpace))
+	return checkText(s[strings.LastIndexByte(s[:start], '\n')+1:], field, min, max)
+}
+
+func checkText(s, field string, min, max int) (string, error) {
 	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
 		return "", apiError{http.StatusBadRequest, field + " berisi karakter yang tidak valid"}
 	}

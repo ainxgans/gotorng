@@ -74,6 +74,7 @@ func newTestApp(t *testing.T) *testApp {
 	a := New(db, fstest.MapFS{}, Config{})
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
+	t.Cleanup(a.Close)
 	return &testApp{t: t, db: db, app: a, url: srv.URL}
 }
 
@@ -106,28 +107,33 @@ func (ta *testApp) user(name string) *testClient {
 }
 
 // do mengirim body sebagai JSON dan, bila out tidak nil, men-decode respons ke out.
+// Aman dipanggil dari goroutine lain: kegagalan dilaporkan dengan Error dan hasilnya 0.
 func (c *testClient) do(method, path string, body, out any) int {
 	c.t.Helper()
 	var r io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			c.t.Fatal(err)
+			c.t.Error(err)
+			return 0
 		}
 		r = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, c.url+path, r)
 	if err != nil {
-		c.t.Fatal(err)
+		c.t.Error(err)
+		return 0
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		c.t.Fatal(err)
+		c.t.Error(err)
+		return 0
 	}
 	defer res.Body.Close()
 	if out != nil {
 		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
-			c.t.Fatalf("%s %s: decode: %v", method, path, err)
+			c.t.Errorf("%s %s: decode: %v", method, path, err)
+			return 0
 		}
 	}
 	return res.StatusCode
@@ -152,4 +158,22 @@ func (ta *testApp) workspace(owner *testClient, members ...*testClient) int64 {
 		}
 	}
 	return created.ID
+}
+
+func (ta *testApp) board(c *testClient, ws int64) int64 {
+	ta.t.Helper()
+	var b struct{ ID int64 }
+	if code := c.do("POST", fmt.Sprintf("/api/workspaces/%d/boards", ws), map[string]string{"name": "Papan"}, &b); code != 201 {
+		ta.t.Fatalf("buat board: %d", code)
+	}
+	return b.ID
+}
+
+func (ta *testApp) list(c *testClient, board int64, name string) int64 {
+	ta.t.Helper()
+	var l struct{ ID int64 }
+	if code := c.do("POST", fmt.Sprintf("/api/boards/%d/lists", board), map[string]string{"name": name}, &l); code != 201 {
+		ta.t.Fatalf("buat list: %d", code)
+	}
+	return l.ID
 }
