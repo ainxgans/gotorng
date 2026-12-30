@@ -62,10 +62,13 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
+	stop() // sinyal kedua langsung mematikan proses
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		return err
+	err = srv.Shutdown(shutdownCtx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		log.Print("shutdown melewati 10 detik, koneksi tersisa ditutup paksa")
+		return srv.Close()
 	}
-	return nil
+	return err
 }

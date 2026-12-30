@@ -12,7 +12,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "gotong", "-d", "gotong"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "gotong", "-d", "gotong"]
       interval: 2s
       timeout: 3s
       retries: 30

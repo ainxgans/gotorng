@@ -94,7 +94,7 @@ func TestCleanText(t *testing.T) {
 	if _, err := cleanText(strings.Repeat("é", 100), "Nama", 1, 100); err != nil {
 		t.Fatalf("100 karakter multibyte: %v", err)
 	}
-	for _, s := range []string{"   ", strings.Repeat("a", 101), "a\x00"} {
+	for _, s := range []string{"   ", strings.Repeat("a", 101), "a\x00", "a\xff"} {
 		_, err := cleanText(s, "Nama", 1, 100)
 		var ae apiError
 		if !errors.As(err, &ae) || ae.Status != 400 {
