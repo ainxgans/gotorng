@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -30,15 +31,19 @@ type App struct {
 	cfg    Config
 	hub    *hub
 
+	heartbeat atomic.Int64 // nanodetik; diperkecil hanya oleh test
+
 	ipLimit, loginLimit *limiter
 }
 
 func New(db *pgxpool.Pool, static fs.FS, cfg Config) *App {
-	return &App{
+	a := &App{
 		db: db, static: static, cfg: cfg, hub: newHub(),
 		ipLimit:    newLimiter(30, 15*time.Minute),
 		loginLimit: newLimiter(5, 15*time.Minute),
 	}
+	a.heartbeat.Store(int64(25 * time.Second))
+	return a
 }
 
 func (a *App) Handler() http.Handler {

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -11,10 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const (
-	heartbeat    = 25 * time.Second
-	writeTimeout = 10 * time.Second
-)
+const writeTimeout = 10 * time.Second
 
 // Close memutus semua koneksi realtime supaya shutdown tidak tertahan.
 func (a *App) Close() { a.hub.close() }
@@ -25,6 +23,10 @@ func (a *App) boardEvents(w http.ResponseWriter, r *http.Request, u User) error 
 	id, _, err := a.pathAccess(r, u, boardAccess)
 	if err != nil {
 		return err
+	}
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return errUnauthorized
 	}
 	s := a.hub.subscribe(id, u)
 	defer a.hub.unsubscribe(s)
@@ -51,10 +53,11 @@ func (a *App) boardEvents(w http.ResponseWriter, r *http.Request, u User) error 
 		if _, err := io.WriteString(w, msg); err != nil {
 			return false
 		}
-		return rc.Flush() == nil
+		// Di HTTP/2 deadline yang dibiarkan aktif mereset stream yang sedang idle.
+		return rc.Flush() == nil && rc.SetWriteDeadline(time.Time{}) == nil
 	}
 
-	ping := time.NewTicker(heartbeat)
+	ping := time.NewTicker(time.Duration(a.heartbeat.Load()))
 	defer ping.Stop()
 	for ok := true; ok; {
 		select {
@@ -72,10 +75,28 @@ func (a *App) boardEvents(w http.ResponseWriter, r *http.Request, u User) error 
 			}
 			ok = send("event: presence\ndata: " + string(b) + "\n\n")
 		case <-ping.C:
-			ok = send(": ping\n\n")
+			ok = a.stillAllowed(r.Context(), c.Value, id) && send(": ping\n\n")
 		}
 	}
 	return nil
+}
+
+// stillAllowed false bila session habis atau akses board hilang; error database sementara tidak memutus.
+func (a *App) stillAllowed(ctx context.Context, token string, boardID int64) bool {
+	queryCtx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	u, err := a.sessionUser(queryCtx, token)
+	if err == nil {
+		_, err = boardAccess(queryCtx, a.db, boardID, u.ID)
+	}
+	var denied apiError
+	if errors.As(err, &denied) {
+		return false
+	}
+	if err != nil && ctx.Err() == nil {
+		log.Printf("periksa stream board %d: %v", boardID, err)
+	}
+	return true
 }
 
 func (a *App) boardIDs(ctx context.Context, workspaceID int64) ([]int64, error) {

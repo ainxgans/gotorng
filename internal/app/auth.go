@@ -102,19 +102,25 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID int64,
 	return nil
 }
 
+// sessionUser mengembalikan errUnauthorized bila token tidak dikenal atau kedaluwarsa.
+func (a *App) sessionUser(ctx context.Context, token string) (User, error) {
+	var u User
+	err := a.db.QueryRow(ctx, `SELECT u.id, u.name, u.email FROM sessions s
+		JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()`,
+		tokenHash(token)).Scan(&u.ID, &u.Name, &u.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return u, errUnauthorized
+	}
+	return u, err
+}
+
 func (a *App) authed(fn func(http.ResponseWriter, *http.Request, User) error) http.Handler {
 	return a.handle(func(w http.ResponseWriter, r *http.Request) error {
 		c, err := r.Cookie(sessionCookie)
 		if err != nil {
 			return errUnauthorized
 		}
-		var u User
-		err = a.db.QueryRow(r.Context(), `SELECT u.id, u.name, u.email FROM sessions s
-			JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()`,
-			tokenHash(c.Value)).Scan(&u.ID, &u.Name, &u.Email)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errUnauthorized
-		}
+		u, err := a.sessionUser(r.Context(), c.Value)
 		if err != nil {
 			return err
 		}

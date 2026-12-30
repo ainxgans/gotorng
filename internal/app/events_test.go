@@ -20,7 +20,8 @@ type stream struct {
 
 func eventsPath(board int64) string { return boardPath(board) + "/events" }
 
-// stream membuka SSE dan menunggu presence pertama, tanda koneksi sudah terdaftar.
+// stream membuka SSE dan kembali begitu header diterima; koneksi sudah terdaftar,
+// tetapi presence pertama belum tentu sudah dibaca.
 func (c *testClient) stream(board int64) *stream {
 	c.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -53,6 +54,21 @@ func (c *testClient) stream(board int64) *stream {
 		}
 	}()
 	return s
+}
+
+// next membaca satu event tanpa bisa menggantung sampai timeout go test.
+func (s *stream) next() string {
+	s.t.Helper()
+	select {
+	case got, ok := <-s.events:
+		if !ok {
+			s.t.Fatal("stream berakhir")
+		}
+		return got
+	case <-time.After(time.Second):
+		s.t.Fatal("tidak ada event")
+		return ""
+	}
 }
 
 func (s *stream) expect(want string) {
@@ -142,8 +158,8 @@ func TestEventsReachOthers(t *testing.T) {
 	card := rt.newCard(rt.ani, rt.a, "1")
 	other := rt.testApp.board(rt.ani, rt.ws)
 	b, elsewhere := rt.budi.stream(rt.board), rt.ani.stream(other)
-	<-b.events
-	<-elsewhere.events
+	b.next()
+	elsewhere.next()
 
 	rt.move(rt.ani, card, rt.b, nil, 204)
 	b.expect(changedEvent)
@@ -157,7 +173,7 @@ func TestEventsOutsider(t *testing.T) {
 	rt := newRealtime(t)
 	out := rt.user("cici")
 	a := rt.ani.stream(rt.board)
-	<-a.events
+	a.next()
 
 	for _, path := range []string{eventsPath(rt.board), eventsPath(999999), "/api/boards/x/events"} {
 		res, err := out.http.Get(rt.url + path)
@@ -178,16 +194,16 @@ func TestKickClosesStream(t *testing.T) {
 	rt := newRealtime(t)
 	other := rt.testApp.board(rt.ani, rt.ws)
 	a := rt.ani.stream(rt.board)
-	<-a.events
+	a.next()
 	b, b2 := rt.budi.stream(rt.board), rt.budi.stream(other)
-	<-b.events
-	<-b2.events
+	b.next()
+	b2.next()
 	a.expect(presence(rt.ani, rt.budi))
 
 	expect(t, rt.ani, "DELETE", memberPath(rt.ws, rt.budi.ID), nil, 204)
 	b.ends()
 	b2.ends()
-	got := []string{<-a.events, <-a.events}
+	got := []string{a.next(), a.next()}
 	slices.Sort(got)
 	if want := []string{changedEvent, presence(rt.ani)}; !slices.Equal(got, want) {
 		t.Errorf("event pemilik = %q", got)
@@ -220,11 +236,15 @@ func TestKickNewBoard(t *testing.T) {
 		}
 	}
 	b := rt.budi.stream(rt.testApp.board(rt.ani, rt.ws))
-	<-b.events
+	b.next()
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	<-done
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("hapus anggota tidak selesai")
+	}
 	b.ends()
 }
 
@@ -232,8 +252,8 @@ func TestMembershipSignals(t *testing.T) {
 	rt := newRealtime(t)
 	other := rt.testApp.board(rt.ani, rt.ws)
 	a, a2 := rt.ani.stream(rt.board), rt.ani.stream(other)
-	<-a.events
-	<-a2.events
+	a.next()
+	a2.next()
 
 	cici := rt.user("cici")
 	rt.workspaceJoin(rt.ws, cici)
@@ -252,7 +272,7 @@ func TestFailedWriteNoSignal(t *testing.T) {
 	rt := newRealtime(t)
 	card := rt.newCard(rt.ani, rt.a, "1")
 	b := rt.budi.stream(rt.board)
-	<-b.events
+	b.next()
 
 	expect(t, rt.ani, "PATCH", cardPath(card), edit(9, "x"), 409)
 	expect(t, rt.ani, "DELETE", listPath(rt.a), nil, 409)
@@ -264,8 +284,50 @@ func TestFailedWriteNoSignal(t *testing.T) {
 func TestCloseEndsStreams(t *testing.T) {
 	rt := newRealtime(t)
 	a := rt.ani.stream(rt.board)
-	<-a.events
+	a.next()
 	rt.app.Close()
 	a.ends()
 	rt.ani.stream(rt.board).ends()
+}
+
+func TestStreamEndsWithSession(t *testing.T) {
+	for name, revoke := range map[string]func(realtime){
+		"logout": func(rt realtime) { expect(rt.t, rt.budi, "POST", "/api/logout", nil, 204) },
+		"reset password": func(rt realtime) {
+			if err := ResetPassword(context.Background(), rt.db, "budi@test.id", "rahasia456"); err != nil {
+				rt.t.Fatal(err)
+			}
+		},
+		"kedaluwarsa":       func(rt realtime) { rt.exec(`UPDATE sessions SET expires_at = now() WHERE user_id = $1`, rt.budi.ID) },
+		"keluar tanpa kick": func(rt realtime) { rt.exec(`DELETE FROM workspace_members WHERE user_id = $1`, rt.budi.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newRealtime(t)
+			rt.app.heartbeat.Store(int64(20 * time.Millisecond))
+			b := rt.budi.stream(rt.board)
+			b.next()
+			b.quiet()
+			revoke(rt)
+			b.ends()
+		})
+	}
+}
+
+func TestStreamSurvivesDatabaseError(t *testing.T) {
+	rt := newRealtime(t)
+	rt.app.heartbeat.Store(int64(20 * time.Millisecond))
+	b := rt.budi.stream(rt.board)
+	b.next()
+	rt.exec(`ALTER TABLE sessions RENAME TO sessions_hilang`)
+	b.quiet()
+	rt.exec(`ALTER TABLE sessions_hilang RENAME TO sessions`)
+	expect(t, rt.ani, "PATCH", boardPath(rt.board), map[string]string{"name": "Baru"}, 204)
+	b.expect(changedEvent)
+}
+
+func (ta *testApp) exec(sql string, args ...any) {
+	ta.t.Helper()
+	if _, err := ta.db.Exec(context.Background(), sql, args...); err != nil {
+		ta.t.Fatalf("%s: %v", sql, err)
+	}
 }
