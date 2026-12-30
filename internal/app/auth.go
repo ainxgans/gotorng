@@ -75,13 +75,20 @@ func (a *App) setSessionCookie(w http.ResponseWriter, token string, maxAge int) 
 	})
 }
 
-func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID int64) error {
+// startSession menolak bila password sudah diganti sejak hash diverifikasi.
+// FOR SHARE membuatnya menunggu reset password yang belum commit.
+func (a *App) startSession(w http.ResponseWriter, r *http.Request, userID int64, hash string) error {
 	b := make([]byte, 32)
 	rand.Read(b)
 	token := base64.RawURLEncoding.EncodeToString(b)
-	if _, err := a.db.Exec(r.Context(), `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
-		tokenHash(token), userID, time.Now().Add(sessionTTL)); err != nil {
+	tag, err := a.db.Exec(r.Context(), `INSERT INTO sessions (token_hash, user_id, expires_at)
+		SELECT $1::bytea, id, $2::timestamptz FROM users WHERE id = $3 AND password_hash = $4 FOR SHARE`,
+		tokenHash(token), time.Now().Add(sessionTTL), userID, hash)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errBadLogin
 	}
 	a.setSessionCookie(w, token, int(sessionTTL.Seconds()))
 	return nil
@@ -133,7 +140,7 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.startSession(w, r, u.ID); err != nil {
+	if err := a.startSession(w, r, u.ID, string(hash)); err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusCreated, u)
@@ -161,6 +168,9 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	email := normalizeEmail(in.Email)
+	if strings.ContainsRune(email, 0) { // ditolak Postgres
+		return apiError{http.StatusBadRequest, "Email tidak valid"}
+	}
 	if len(email) > maxEmail { // jangan sampai jadi kunci limiter
 		return errBadLogin
 	}
@@ -186,10 +196,10 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) error {
 	if !found || !match || len(in.Password) > maxPassword {
 		return errBadLogin
 	}
-	a.loginLimit.reset(key)
-	if err := a.startSession(w, r, u.ID); err != nil {
+	if err := a.startSession(w, r, u.ID, string(hash)); err != nil {
 		return err
 	}
+	a.loginLimit.reset(key)
 	return writeJSON(w, http.StatusOK, u)
 }
 
