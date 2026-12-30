@@ -153,3 +153,21 @@ func (ta *testApp) workspace(owner *testClient, members ...*testClient) int64 {
 	}
 	return created.ID
 }
+
+func (ta *testApp) board(c *testClient, ws int64) int64 {
+	ta.t.Helper()
+	var b struct{ ID int64 }
+	if code := c.do("POST", fmt.Sprintf("/api/workspaces/%d/boards", ws), map[string]string{"name": "Papan"}, &b); code != 201 {
+		ta.t.Fatalf("buat board: %d", code)
+	}
+	return b.ID
+}
+
+func (ta *testApp) list(c *testClient, board int64, name string) int64 {
+	ta.t.Helper()
+	var l struct{ ID int64 }
+	if code := c.do("POST", fmt.Sprintf("/api/boards/%d/lists", board), map[string]string{"name": name}, &l); code != 201 {
+		ta.t.Fatalf("buat list: %d", code)
+	}
+	return l.ID
+}

@@ -1,0 +1,346 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type access struct {
+	WorkspaceID, BoardID int64
+	Role                 string
+}
+
+type boardPerson struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type boardCard struct {
+	ID         int64   `json:"id"`
+	Title      string  `json:"title"`
+	AssigneeID *int64  `json:"assigneeId"`
+	DueDate    *string `json:"dueDate"`
+}
+
+type boardList struct {
+	ID    int64       `json:"id"`
+	Name  string      `json:"name"`
+	Cards []boardCard `json:"cards"`
+}
+
+type boardView struct {
+	ID          int64         `json:"id"`
+	Name        string        `json:"name"`
+	WorkspaceID int64         `json:"workspaceId"`
+	Role        string        `json:"role"`
+	Members     []boardPerson `json:"members"`
+	Lists       []boardList   `json:"lists"`
+}
+
+type accessFunc func(ctx context.Context, q querier, id, userID int64) (access, error)
+
+// Tidak ada dan bukan anggota sama-sama errNotFound, supaya orang luar tidak bisa membedakan.
+func scanAccess(ctx context.Context, q querier, from string, id, userID int64) (access, error) {
+	var a access
+	err := q.QueryRow(ctx, `SELECT b.workspace_id, b.id, m.role FROM `+from+`
+		JOIN workspace_members m ON m.workspace_id = b.workspace_id AND m.user_id = $2`,
+		id, userID).Scan(&a.WorkspaceID, &a.BoardID, &a.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return access{}, errNotFound
+	}
+	return a, err
+}
+
+func boardAccess(ctx context.Context, q querier, id, userID int64) (access, error) {
+	return scanAccess(ctx, q, `(SELECT * FROM boards WHERE id = $1) b`, id, userID)
+}
+
+func listAccess(ctx context.Context, q querier, id, userID int64) (access, error) {
+	return scanAccess(ctx, q, `lists l JOIN boards b ON b.id = l.board_id AND l.id = $1`, id, userID)
+}
+
+func cardAccess(ctx context.Context, q querier, id, userID int64) (access, error) {
+	return scanAccess(ctx, q, `cards c JOIN lists l ON l.id = c.list_id AND c.id = $1
+		JOIN boards b ON b.id = l.board_id`, id, userID)
+}
+
+// pathAccess membaca {id} dari path dan memeriksa akses user ke objek itu.
+func (a *App) pathAccess(r *http.Request, u User, check accessFunc) (int64, access, error) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return 0, access{}, err
+	}
+	acc, err := check(r.Context(), a.db, id, u.ID)
+	return id, acc, err
+}
+
+// boardTx menjalankan fn sambil mengunci baris board; semua tulisan di dalam board lewat sini.
+func (a *App) boardTx(ctx context.Context, boardID int64, fn func(pgx.Tx) error) error {
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var id int64
+	err = tx.QueryRow(ctx, `SELECT id FROM boards WHERE id = $1 FOR UPDATE`, boardID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func logActivity(ctx context.Context, tx pgx.Tx, boardID int64, cardID *int64, userID int64, kind string, data map[string]any) error {
+	if data == nil {
+		data = map[string]any{}
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO activities (board_id, card_id, user_id, kind, data) VALUES ($1, $2, $3, $4, $5)`,
+		boardID, cardID, userID, kind, data)
+	return err
+}
+
+func readName(w http.ResponseWriter, r *http.Request) (string, error) {
+	var in struct{ Name string }
+	if err := readJSON(w, r, &in); err != nil {
+		return "", err
+	}
+	return cleanText(in.Name, "Nama", 1, 100)
+}
+
+func (a *App) createBoard(w http.ResponseWriter, r *http.Request, u User) error {
+	ws, _, err := a.workspaceAccess(r, u)
+	if err != nil {
+		return err
+	}
+	name, err := readName(w, r)
+	if err != nil {
+		return err
+	}
+	b := boardRef{Name: name}
+	if err := a.db.QueryRow(r.Context(), `INSERT INTO boards (workspace_id, name) VALUES ($1, $2) RETURNING id`,
+		ws, name).Scan(&b.ID); err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusCreated, b)
+}
+
+func (a *App) getBoard(w http.ResponseWriter, r *http.Request, u User) error {
+	id, acc, err := a.pathAccess(r, u, boardAccess)
+	if err != nil {
+		return err
+	}
+	v, err := a.loadBoard(r.Context(), id, acc)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, v)
+}
+
+// loadBoard membaca dari satu snapshot, jadi card yang sedang dipindah tidak dobel atau hilang.
+func (a *App) loadBoard(ctx context.Context, id int64, acc access) (boardView, error) {
+	v := boardView{ID: id, WorkspaceID: acc.WorkspaceID, Role: acc.Role, Lists: []boardList{}}
+	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return v, err
+	}
+	defer tx.Rollback(ctx)
+
+	err = tx.QueryRow(ctx, `SELECT name FROM boards WHERE id = $1`, id).Scan(&v.Name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return v, errNotFound
+	}
+	if err != nil {
+		return v, err
+	}
+	rows, err := tx.Query(ctx, `SELECT u.id, u.name FROM workspace_members m JOIN users u ON u.id = m.user_id
+		WHERE m.workspace_id = $1 ORDER BY u.name, u.id`, acc.WorkspaceID)
+	if err != nil {
+		return v, err
+	}
+	if v.Members, err = pgx.CollectRows(rows, pgx.RowToStructByPos[boardPerson]); err != nil {
+		return v, err
+	}
+
+	rows, err = tx.Query(ctx, `SELECT l.id, l.name, c.id, c.title, c.assignee_id, to_char(c.due_date, 'YYYY-MM-DD')
+		FROM lists l LEFT JOIN cards c ON c.list_id = l.id
+		WHERE l.board_id = $1 ORDER BY l.position, l.id, c.position, c.id`, id)
+	if err != nil {
+		return v, err
+	}
+	var l boardList
+	var cardID, assignee *int64
+	var title, due *string
+	_, err = pgx.ForEachRow(rows, []any{&l.ID, &l.Name, &cardID, &title, &assignee, &due}, func() error {
+		if len(v.Lists) == 0 || v.Lists[len(v.Lists)-1].ID != l.ID {
+			l.Cards = []boardCard{}
+			v.Lists = append(v.Lists, l)
+		}
+		if cardID != nil {
+			last := &v.Lists[len(v.Lists)-1]
+			last.Cards = append(last.Cards, boardCard{*cardID, *title, assignee, due})
+		}
+		return nil
+	})
+	if err != nil {
+		return v, err
+	}
+	return v, tx.Commit(ctx)
+}
+
+func (a *App) renameBoard(w http.ResponseWriter, r *http.Request, u User) error {
+	id, _, err := a.pathAccess(r, u, boardAccess)
+	if err != nil {
+		return err
+	}
+	name, err := readName(w, r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	err = a.boardTx(ctx, id, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE boards SET name = $2 WHERE id = $1`, id, name)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *App) deleteBoard(w http.ResponseWriter, r *http.Request, u User) error {
+	id, acc, err := a.pathAccess(r, u, boardAccess)
+	if err != nil {
+		return err
+	}
+	if err := requireOwner(acc.Role); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	err = a.boardTx(ctx, id, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM boards WHERE id = $1`, id)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *App) createList(w http.ResponseWriter, r *http.Request, u User) error {
+	board, _, err := a.pathAccess(r, u, boardAccess)
+	if err != nil {
+		return err
+	}
+	name, err := readName(w, r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	l := boardList{Name: name, Cards: []boardCard{}}
+	err = a.boardTx(ctx, board, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO lists (board_id, name, position)
+			SELECT $1, $2, coalesce(max(position) + 1, 0) FROM lists WHERE board_id = $1 RETURNING id`,
+			board, name).Scan(&l.ID)
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusCreated, l)
+}
+
+func (a *App) renameList(w http.ResponseWriter, r *http.Request, u User) error {
+	id, acc, err := a.pathAccess(r, u, listAccess)
+	if err != nil {
+		return err
+	}
+	name, err := readName(w, r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	err = a.boardTx(ctx, acc.BoardID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE lists SET name = $2 WHERE id = $1`, id, name)
+		if err == nil && tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *App) moveList(w http.ResponseWriter, r *http.Request, u User) error {
+	id, acc, err := a.pathAccess(r, u, listAccess)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		BeforeListID *int64 `json:"beforeListId"`
+	}
+	if err := readJSON(w, r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	err = a.boardTx(ctx, acc.BoardID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id FROM lists WHERE board_id = $1 ORDER BY position, id`, acc.BoardID)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(ids, id) {
+			return errNotFound
+		}
+		return saveOrder(ctx, tx, "lists", placeBefore(ids, id, in.BeforeListID))
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *App) deleteList(w http.ResponseWriter, r *http.Request, u User) error {
+	id, acc, err := a.pathAccess(r, u, listAccess)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	err = a.boardTx(ctx, acc.BoardID, func(tx pgx.Tx) error {
+		var hasCards bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cards WHERE list_id = l.id) FROM lists l WHERE l.id = $1`,
+			id).Scan(&hasCards)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if hasCards {
+			return apiError{http.StatusConflict, "Kosongkan list ini dulu sebelum menghapusnya"}
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM lists WHERE id = $1`, id)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
