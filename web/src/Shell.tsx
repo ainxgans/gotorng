@@ -1,5 +1,7 @@
 import { ActionIcon, AppShell, Badge, Box, Burger, Group, Menu, NavLink, SegmentedControl, Skeleton, Stack, Text, Tooltip, UnstyledButton, VisuallyHidden, useMantineColorScheme, type MantineColorScheme } from '@mantine/core'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
+import { Notifications } from '@mantine/notifications'
+import '@mantine/notifications/styles.css'
 import { IconHome, IconLayoutKanban, IconLogout, IconSelector, IconSettings } from '@tabler/icons-react'
 import { Suspense, useEffect, useRef, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
@@ -42,6 +44,7 @@ export default function Shell() {
 
   return (
     <>
+      <Notifications position="bottom-right" />
       <a href="#isi" className="skip" onClick={(e) => { e.preventDefault(); closeNav(main) }}>Langsung ke isi</a>
       <AppShell navbar={{ width: 256, breakpoint: 'sm', collapsed: { mobile: !opened } }} header={{ height: { base: 52, sm: 0 } }}>
         <AppShell.Header hiddenFrom="sm" className="mobilebar">

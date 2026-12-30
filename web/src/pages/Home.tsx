@@ -1,13 +1,13 @@
-import { Avatar, Badge, Box, Button, Card, Group, Modal, Paper, SimpleGrid, Skeleton, Stack, Text, TextInput, Title, UnstyledButton, VisuallyHidden } from '@mantine/core'
+import { Avatar, Badge, Box, Button, Card, Group, Modal, Paper, SimpleGrid, Skeleton, Text, Title, UnstyledButton, VisuallyHidden } from '@mantine/core'
 import { IconChevronRight, IconPlus, IconUsers } from '@tabler/icons-react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState, type CSSProperties, type FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useState, type CSSProperties } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, useWorkspaces } from '../api'
 import { Person } from '../Person'
 import { listColor } from '../theme'
 import type { BoardSummary, WorkspaceSummary } from '../types'
-import { BusyButton, ErrorText, LoadError } from '../ui'
+import { LoadError, NameForm } from '../ui'
 
 const shownMembers = 6
 const shownBars = 6
@@ -88,25 +88,6 @@ export default function Home() {
         )}
       </Modal>
     </Box>
-  )
-}
-
-function NameForm<T>(props: { label: string; submit: string; create: (name: string) => Promise<T>; onDone: (result: T) => void }) {
-  const create = useMutation({ mutationFn: props.create, onSuccess: props.onDone })
-
-  function onSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    create.mutate(String(new FormData(e.currentTarget).get('name')))
-  }
-
-  return (
-    <form onSubmit={onSubmit}>
-      <Stack>
-        <TextInput name="name" label={props.label} maxLength={100} required data-autofocus autoComplete="off" />
-        <ErrorText error={create.error} />
-        <BusyButton type="submit" busy={create.isPending}>{props.submit}</BusyButton>
-      </Stack>
-    </form>
   )
 }
 

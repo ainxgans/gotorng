@@ -11,6 +11,7 @@ import { theme } from './theme'
 import { ChunkBoundary, LoadError, Message, PageSkeleton } from './ui'
 
 const Auth = lazy(() => import('./pages/Auth'))
+const Board = lazy(() => import('./pages/Board'))
 const Home = lazy(() => import('./pages/Home'))
 const Shell = lazy(() => import('./Shell'))
 const Invite = lazy(() => import('./pages/Invite'))
@@ -28,8 +29,6 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <main className="solo"><LoadError error={me.error} onRetry={() => me.refetch()} /></main>
 }
 
-const placeholder = <Message title="Halaman ini belum tersedia" />
-
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider theme={theme} defaultColorScheme="light">
@@ -43,8 +42,8 @@ createRoot(document.getElementById('root')!).render(
                 <Route element={<RequireAuth><Shell /></RequireAuth>}>
                   <Route path="/" element={<Home />} />
                   <Route path="/w/:id" element={<Workspace />} />
-                  <Route path="/b/:id" element={placeholder} />
-                  <Route path="/b/:id/c/:cardId" element={placeholder} />
+                  <Route path="/b/:id" element={<Board />} />
+                  <Route path="/b/:id/c/:cardId" element={<Board />} />
                 </Route>
                 <Route path="/undang/:token" element={<RequireAuth><Invite /></RequireAuth>} />
                 <Route path="*" element={<main><Message title="Tidak ditemukan" /></main>} />

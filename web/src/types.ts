@@ -38,3 +38,28 @@ export interface Invite {
   workspaceName: string
   alreadyMember: boolean
 }
+
+export interface BoardCard {
+  id: number
+  title: string
+  assigneeId: number | null
+  dueDate: string | null // YYYY-MM-DD
+  commentCount: number
+  hasDescription: boolean
+}
+
+export interface BoardList {
+  id: number
+  name: string
+  cards: BoardCard[]
+}
+
+export interface Board {
+  id: number
+  name: string
+  workspaceId: number
+  workspaceName: string
+  role: Role
+  members: { id: number; name: string }[]
+  lists: BoardList[]
+}

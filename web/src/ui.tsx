@@ -1,5 +1,6 @@
-import { Alert, Button, Group, Modal, Skeleton, Stack, Text, Title, VisuallyHidden, type ButtonProps, type ElementProps } from '@mantine/core'
-import { Component, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Alert, Button, Group, Modal, Skeleton, Stack, Text, TextInput, Title, VisuallyHidden, type ButtonProps, type ElementProps } from '@mantine/core'
+import { useMutation } from '@tanstack/react-query'
+import { Component, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router'
 
 export function Logo() {
@@ -101,6 +102,25 @@ export function ConfirmButton(props: {
         </Group>
       </Modal>
     </>
+  )
+}
+
+export function NameForm<T>(props: { label: string; initial?: string; submit: string; create: (name: string) => Promise<T>; onDone: (result: T) => void }) {
+  const create = useMutation({ mutationFn: props.create, onSuccess: props.onDone })
+
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    create.mutate(String(new FormData(e.currentTarget).get('name')))
+  }
+
+  return (
+    <form onSubmit={onSubmit}>
+      <Stack>
+        <TextInput name="name" label={props.label} defaultValue={props.initial} maxLength={100} required data-autofocus autoComplete="off" />
+        <ErrorText error={create.error} />
+        <BusyButton type="submit" busy={create.isPending}>{props.submit}</BusyButton>
+      </Stack>
+    </form>
   )
 }
 

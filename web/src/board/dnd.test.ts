@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest'
+import type { Board, BoardCard, BoardList } from '../types'
+import { applyMove, dropCard, moveCard, moveList, nextId } from './dnd'
+
+const card = (id: number): BoardCard => ({ id, title: `c${id}`, assigneeId: null, dueDate: null, commentCount: 0, hasDescription: false })
+
+function board(...lists: number[][]): Board {
+  return {
+    id: 1, name: 'B', workspaceId: 1, workspaceName: 'W', role: 'owner', members: [],
+    lists: lists.map((ids, i): BoardList => ({ id: (i + 1) * 10, name: `L${i + 1}`, cards: ids.map(card) })),
+  }
+}
+const ids = (b: Board) => b.lists.map((l) => l.cards.map((c) => c.id))
+
+describe('nextId', () => {
+  it('memberi ID tepat sesudahnya, null untuk yang terakhir atau tidak ada', () => {
+    expect(nextId([1, 2, 3], 1)).toBe(2)
+    expect(nextId([1, 2, 3], 3)).toBeNull()
+    expect(nextId([1, 2, 3], 9)).toBeNull()
+  })
+})
+
+describe('moveCard', () => {
+  it('memindah ke atas dan ke bawah di list yang sama', () => {
+    expect(ids(moveCard(board([1, 2, 3]), 3, 10, 1))).toEqual([[3, 1, 2]])
+    expect(ids(moveCard(board([1, 2, 3]), 1, 10, 3))).toEqual([[2, 1, 3]])
+    expect(ids(moveCard(board([1, 2, 3]), 1, 10, null))).toEqual([[2, 3, 1]])
+  })
+
+  it('memindah antar-list dan ke list kosong', () => {
+    expect(ids(moveCard(board([1, 2], [3, 4]), 1, 20, 4))).toEqual([[2], [3, 1, 4]])
+    expect(ids(moveCard(board([1, 2], []), 2, 20, null))).toEqual([[1], [2]])
+  })
+
+  it('tidak berubah untuk dirinya sendiri, card atau list yang tidak ada', () => {
+    const b = board([1, 2, 3])
+    expect(moveCard(b, 2, 10, 2)).toBe(b)
+    expect(moveCard(b, 9, 10, null)).toBe(b)
+    expect(moveCard(b, 1, 99, null)).toBe(b)
+  })
+
+  it('tidak mengubah input', () => {
+    const b = board([1, 2], [3])
+    moveCard(b, 1, 20, 3)
+    expect(ids(b)).toEqual([[1, 2], [3]])
+  })
+})
+
+describe('moveList', () => {
+  const order = (b: Board) => b.lists.map((l) => l.id)
+
+  it('memindah list sebelum list lain atau ke akhir', () => {
+    const b = board([], [], [])
+    expect(order(moveList(b, 30, 10))).toEqual([30, 10, 20])
+    expect(order(moveList(b, 10, null))).toEqual([20, 30, 10])
+    expect(order(b)).toEqual([10, 20, 30])
+  })
+
+  it('tidak berubah untuk dirinya sendiri atau list yang tidak ada', () => {
+    const b = board([], [])
+    expect(moveList(b, 10, 10)).toBe(b)
+    expect(moveList(b, 99, null)).toBe(b)
+  })
+})
+
+describe('applyMove', () => {
+  it('menerapkan pindah card dan pindah list', () => {
+    expect(ids(applyMove(board([1], []), { cardId: 1, listId: 20, beforeCardId: null }))).toEqual([[], [1]])
+    expect(applyMove(board([], []), { listId: 20, beforeListId: 10 }).lists.map((l) => l.id)).toEqual([20, 10])
+  })
+})
+
+describe('dropCard', () => {
+  // Card genap tersembunyi oleh saringan.
+  const odd = (c: BoardCard) => c.id % 2 === 1
+
+  it('meletakkan tepat sebelum card tampak berikutnya', () => {
+    const b = board([1, 2, 3, 5])
+    expect(dropCard(b, b, 5, 3, odd)).toEqual({ cardId: 5, listId: 10, beforeCardId: 3 })
+    expect(ids(moveCard(b, 5, 10, 3))).toEqual([[1, 2, 5, 3]])
+  })
+
+  it('ke akhir list kalau tidak ada card tampak sesudahnya', () => {
+    const b = board([1, 3, 4])
+    expect(dropCard(b, b, 1, 3, odd)).toEqual({ cardId: 1, listId: 10, beforeCardId: null })
+  })
+
+  it('tidak memindah kalau urutan tampak tidak berubah, walau ada card tersembunyi di belakang', () => {
+    const b = board([1, 3, 4])
+    expect(dropCard(b, b, 3, 3, odd)).toBeNull()
+    expect(dropCard(b, b, 3, null, odd)).toBeNull()
+  })
+
+  it('memakai posisi di salinan drag untuk card dari list lain', () => {
+    const origin = board([1], [2, 3, 4])
+    const draft = moveCard(origin, 1, 20, 3)
+    expect(dropCard(origin, draft, 1, 1, odd)).toEqual({ cardId: 1, listId: 20, beforeCardId: 3 })
+    expect(dropCard(origin, moveCard(origin, 1, 20, null), 1, null, odd)).toEqual({ cardId: 1, listId: 20, beforeCardId: null })
+  })
+
+  it('tetap menghitung card yang diseret walau tidak cocok dengan saringan', () => {
+    const origin = board([2, 1], [3])
+    const draft = moveCard(origin, 2, 20, 3)
+    expect(dropCard(origin, draft, 2, 2, odd)).toEqual({ cardId: 2, listId: 20, beforeCardId: 3 })
+  })
+})
