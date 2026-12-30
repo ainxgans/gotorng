@@ -47,6 +47,9 @@ export function applyMove(board: Board, move: Move): Board {
     : moveList(board, move.listId, move.beforeListId)
 }
 
+// Tampilan = data server ditambah gerakan yang masih dikirim, urut sesuai pengiriman.
+export const replay = (board: Board, pending: Move[]): Board => pending.reduce(applyMove, board)
+
 /**
  * Menentukan hasil lepas card. `draft` adalah salinan selama drag (card bisa sudah pindah list),
  * `overId` card di bawahnya (null bila di atas list). Posisi dihitung terhadap card yang tampak saja,

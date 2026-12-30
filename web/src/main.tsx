@@ -3,19 +3,26 @@ import '@fontsource-variable/instrument-sans'
 import './styles.css'
 import { MantineProvider } from '@mantine/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { lazy, StrictMode, Suspense, type ReactNode } from 'react'
+import { lazy, StrictMode, Suspense, type ComponentType, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { makeQueryClient, useMe } from './api'
 import { theme } from './theme'
-import { ChunkBoundary, LoadError, Message, PageSkeleton } from './ui'
+import { LoadError, Message, PageSkeleton, RouteBoundary } from './ui'
 
-const Auth = lazy(() => import('./pages/Auth'))
-const Board = lazy(() => import('./pages/Board'))
-const Home = lazy(() => import('./pages/Home'))
-const Shell = lazy(() => import('./Shell'))
-const Invite = lazy(() => import('./pages/Invite'))
-const Workspace = lazy(() => import('./pages/Workspace'))
+// Gagal mengambil berkas halaman ditandai supaya boundary membedakannya dari error biasa.
+function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  return lazy(() => load().catch((cause) => {
+    throw Object.assign(new Error('Halaman gagal dimuat.', { cause }), { name: 'ChunkError' })
+  }))
+}
+
+const Auth = lazyPage(() => import('./pages/Auth'))
+const Board = lazyPage(() => import('./pages/Board'))
+const Home = lazyPage(() => import('./pages/Home'))
+const Shell = lazyPage(() => import('./Shell'))
+const Invite = lazyPage(() => import('./pages/Invite'))
+const Workspace = lazyPage(() => import('./pages/Workspace'))
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const me = useMe()
@@ -34,7 +41,7 @@ createRoot(document.getElementById('root')!).render(
     <MantineProvider theme={theme} defaultColorScheme="light">
       <QueryClientProvider client={makeQueryClient()}>
         <BrowserRouter>
-          <ChunkBoundary>
+          <RouteBoundary>
             <Suspense fallback={<PageSkeleton />}>
               <Routes>
                 <Route path="/masuk" element={<Auth key="masuk" mode="masuk" />} />
@@ -49,7 +56,7 @@ createRoot(document.getElementById('root')!).render(
                 <Route path="*" element={<main><Message title="Tidak ditemukan" /></main>} />
               </Routes>
             </Suspense>
-          </ChunkBoundary>
+          </RouteBoundary>
         </BrowserRouter>
       </QueryClientProvider>
     </MantineProvider>

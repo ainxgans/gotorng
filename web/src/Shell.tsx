@@ -8,7 +8,7 @@ import { flushSync } from 'react-dom'
 import { Link, Outlet, useLocation } from 'react-router'
 import { useLogout, useMe, useWorkspaces } from './api'
 import { Person } from './Person'
-import { ChunkBoundary, Logo, PageSkeleton } from './ui'
+import { Logo, PageSkeleton, RouteBoundary } from './ui'
 
 export default function Shell() {
   const [opened, nav] = useDisclosure(false)
@@ -63,11 +63,11 @@ export default function Shell() {
           <Sidebar pathname={pathname} />
         </AppShell.Navbar>
         <AppShell.Main id="isi" ref={main} tabIndex={-1} inert={covering}>
-          <ChunkBoundary resetKey={pathname}>
+          <RouteBoundary>
             <Suspense fallback={<PageSkeleton component="div" />}>
               <Outlet />
             </Suspense>
-          </ChunkBoundary>
+          </RouteBoundary>
         </AppShell.Main>
       </AppShell>
     </>

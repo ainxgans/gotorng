@@ -1,6 +1,7 @@
+import { MutationObserver, QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import type { Board, BoardCard, BoardList } from '../types'
-import { applyMove, dropCard, moveCard, moveList, nextId } from './dnd'
+import { applyMove, dropCard, moveCard, moveList, nextId, replay, type Move } from './dnd'
 
 const card = (id: number): BoardCard => ({ id, title: `c${id}`, assigneeId: null, dueDate: null, commentCount: 0, hasDescription: false })
 
@@ -102,5 +103,58 @@ describe('dropCard', () => {
     const origin = board([2, 1], [3])
     const draft = moveCard(origin, 2, 20, 3)
     expect(dropCard(origin, draft, 2, 2, odd)).toEqual({ cardId: 2, listId: 20, beforeCardId: 3 })
+  })
+})
+
+describe('replay', () => {
+  const first: Move = { cardId: 1, listId: 20, beforeCardId: 3 }
+  const second: Move = { cardId: 2, listId: 20, beforeCardId: null }
+  const data = board([1, 2], [3])
+
+  it('menerapkan gerakan berurutan tanpa mengubah data', () => {
+    expect(ids(replay(data, [first, second]))).toEqual([[], [1, 3, 2]])
+    expect(ids(data)).toEqual([[1, 2], [3]])
+    expect(replay(data, [])).toBe(data)
+  })
+
+  it('kalau gerakan pertama gagal, yang kedua tetap berlaku', () => {
+    expect(ids(replay(data, [second]))).toEqual([[1], [3, 2]])
+  })
+
+  it('melewati gerakan yang list tujuannya sudah dihapus', () => {
+    expect(ids(replay(board([1, 2]), [first]))).toEqual([[1, 2]])
+  })
+
+  it('menaruh di akhir list kalau card patokannya sudah dihapus', () => {
+    expect(ids(replay(board([1, 2], [4]), [first]))).toEqual([[2], [4, 1]])
+  })
+
+  // Request dikirim satu per satu, jadi paling banyak gerakan pertama yang sudah ada di data server.
+  it('tidak berubah kalau server sudah menerapkan gerakan pertama', () => {
+    const served = applyMove(data, first)
+    expect(ids(replay(served, [first]))).toEqual(ids(served))
+    expect(ids(replay(served, [first, second]))).toEqual(ids(replay(data, [first, second])))
+  })
+})
+
+describe('antrean mutasi dengan scope', () => {
+  it('yang menunggu giliran ikut berstatus pending, urut sesuai pengiriman', async () => {
+    const client = new QueryClient()
+    const sent: number[] = []
+    for (const n of [1, 2, 3]) {
+      void new MutationObserver(client, {
+        mutationKey: ['move', 7],
+        scope: { id: 'move-7' },
+        networkMode: 'always',
+        mutationFn: (v: number) => {
+          sent.push(v)
+          return new Promise<void>(() => {})
+        },
+      }).mutate(n)
+    }
+    await new Promise((done) => setTimeout(done))
+    const pending = client.getMutationCache().findAll({ mutationKey: ['move', 7], status: 'pending' })
+    expect(pending.map((m) => m.state.variables)).toEqual([1, 2, 3])
+    expect(sent).toEqual([1])
   })
 })

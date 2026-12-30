@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Modal, Skeleton, Stack, Text, TextInput, Title, VisuallyHidden, type ButtonProps, type ElementProps } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
 import { Component, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 
 export function Logo() {
   return (
@@ -134,22 +134,34 @@ export function PageSkeleton({ component = 'main' }: { component?: 'main' | 'div
   )
 }
 
-// Halaman dimuat per route; kalau berkasnya gagal diambil, tawarkan muat ulang.
-export class ChunkBoundary extends Component<{ children: ReactNode; resetKey?: string }, { failedAt: string | null }> {
-  state = { failedAt: null as string | null }
+type BoundaryState = { path: string; error: unknown }
 
-  static getDerivedStateFromError() {
-    return { failedAt: location.pathname }
+class Boundary extends Component<{ path: string; children: ReactNode }, BoundaryState> {
+  state: BoundaryState = { path: this.props.path, error: null }
+
+  // Pindah halaman menghapus keadaan gagal.
+  static getDerivedStateFromProps({ path }: { path: string }, state: BoundaryState) {
+    return path === state.path ? null : { path, error: null }
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error }
   }
 
   render() {
-    if (this.state.failedAt === null || (this.props.resetKey && this.props.resetKey !== this.state.failedAt)) {
-      return this.props.children
-    }
+    const { error } = this.state
+    if (!error) return this.props.children
+    // Nama 'ChunkError' dipasang oleh lazyPage di main.tsx.
+    const chunk = error instanceof Error && error.name === 'ChunkError'
+    const message = chunk ? 'Halaman gagal dimuat.' : 'Terjadi kesalahan di halaman ini.'
     return (
       <Stack maw={440} mx="auto" px="md" py={64}>
-        <LoadError error={new Error('Halaman gagal dimuat.')} onRetry={() => location.reload()} />
+        <LoadError error={new Error(message)} onRetry={() => location.reload()} />
       </Stack>
     )
   }
+}
+
+export function RouteBoundary({ children }: { children: ReactNode }) {
+  return <Boundary path={useLocation().pathname}>{children}</Boundary>
 }

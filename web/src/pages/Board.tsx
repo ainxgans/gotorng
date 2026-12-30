@@ -7,12 +7,12 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, horizontalListSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { IconAlertTriangle, IconDots, IconPencil, IconPlus, IconTrash, IconUserOff, IconUserPlus } from '@tabler/icons-react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { api, ApiError, localToday } from '../api'
 import { CardFace, ListColumn, QuickAdd } from '../board/ListColumn'
-import { applyMove, dropCard, listOf, moveCard, nextId, type Move } from '../board/dnd'
+import { applyMove, dropCard, listOf, moveCard, nextId, replay, type Move } from '../board/dnd'
 import { Person } from '../Person'
 import { listColor } from '../theme'
 import type { Board, BoardCard, BoardList, WorkspaceSummary } from '../types'
@@ -55,12 +55,15 @@ function BoardSkeleton() {
 /**
  * Pindah card/list tampil seketika tanpa mengubah cache: `pending` diputar ulang di atas data server,
  * jadi refetch atau balasan lama tidak bisa memundurkan posisi. Request dikirim berurutan (scope).
+ * `pending` dibaca dari cache mutasi, jadi tetap ada saat board ditinggal lalu dibuka lagi.
  */
 function useMoves(boardId: number) {
   const client = useQueryClient()
-  const [pending, setPending] = useState<Move[]>([])
   const queryKey = ['board', boardId]
+  const mutationKey = ['move', boardId]
+  const pending = useMutationState({ filters: { mutationKey, status: 'pending' }, select: (m) => m.state.variables as Move })
   const save = useMutation({
+    mutationKey,
     scope: { id: `move-${boardId}` },
     mutationFn: (move: Move) =>
       'cardId' in move
@@ -73,20 +76,13 @@ function useMoves(boardId: number) {
     onError: (error) => {
       notifications.show({ color: 'red', title: 'Pemindahan gagal', message: error.message, closeButtonProps: { 'aria-label': 'Tutup' } })
     },
-    onSettled: (_, __, move) => {
-      setPending((all) => all.filter((m) => m !== move))
+    onSettled: () => {
       void client.invalidateQueries({ queryKey })
       void client.invalidateQueries({ queryKey: ['workspaces'] })
     },
   })
 
-  return [
-    pending,
-    (move: Move) => {
-      setPending((all) => [...all, move])
-      save.mutate(move)
-    },
-  ] as const
+  return [pending, save.mutate] as const
 }
 
 const numberOf = (key: UniqueIdentifier) => Number(String(key).slice(1))
@@ -173,10 +169,12 @@ function BoardView({ board, error }: { board: Board; error: ReactNode }) {
   const [pending, move] = useMoves(board.id)
   // Salinan selama drag, supaya refetch tidak mengganggu.
   const [drag, setDrag] = useState<{ key: UniqueIdentifier; origin: Board; draft: Board } | null>(null)
-  const saved = pending.reduce(applyMove, board)
+  const saved = replay(board, pending)
   const view = drag?.draft ?? saved
 
-  const [who, setWho] = useState<number | null>(null) // 0 berarti belum dipegang
+  const [picked, setWho] = useState<number | null>(null) // 0 berarti belum dipegang
+  // Orang yang sudah dikeluarkan tidak punya tombol lagi, jadi saringannya diabaikan.
+  const who = picked === 0 || board.members.some((m) => m.id === picked) ? picked : null
   const [late, setLate] = useState(false)
   const [renaming, setRenaming] = useState<Renaming>()
   const [deleting, setDeleting] = useState(false)
@@ -210,7 +208,9 @@ function BoardView({ board, error }: { board: Board; error: ReactNode }) {
       setLate(false)
       setWho(null)
     }
-    await patch((old) => ({ ...old, lists: old.lists.map((l) => (l.id === listId ? { ...l, cards: [...l.cards, added] } : l)) }))
+    // Refetch bisa sudah membawa card ini lebih dulu.
+    await patch((old) =>
+      listOf(old, added.id) ? old : { ...old, lists: old.lists.map((l) => (l.id === listId ? { ...l, cards: [...l.cards, added] } : l)) })
   }
 
   async function addList(name: string) {
