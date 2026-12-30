@@ -19,7 +19,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return (
     <main className="center">
       <p className="alert" role="alert">{me.error.message}</p>
-      <button className="btn" disabled={me.isFetching} onClick={() => me.refetch()}>Coba lagi</button>
+      <button className="btn" onClick={() => me.refetch()}>Coba lagi</button>
     </main>
   )
 }

@@ -20,7 +20,7 @@ export default function Auth({ mode }: { mode: 'masuk' | 'daftar' }) {
   })
 
   if (me.data) return <Navigate to={safeNext(params.get('next'))} replace />
-  if (me.isPending) return <p className="center muted">Memuat…</p>
+  if (!me.isFetched) return <p className="center muted">Memuat…</p>
 
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
