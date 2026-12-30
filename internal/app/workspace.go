@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -22,16 +23,24 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+type listCount struct {
+	Name      string `json:"name"`
+	CardCount int    `json:"cardCount"`
+}
+
 type boardRef struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID           int64       `json:"id"`
+	Name         string      `json:"name"`
+	Lists        []listCount `json:"lists"`
+	OverdueCount int         `json:"overdueCount"`
 }
 
 type workspaceSummary struct {
-	ID     int64      `json:"id"`
-	Name   string     `json:"name"`
-	Role   string     `json:"role"`
-	Boards []boardRef `json:"boards"`
+	ID      int64         `json:"id"`
+	Name    string        `json:"name"`
+	Role    string        `json:"role"`
+	Boards  []boardRef    `json:"boards"`
+	Members []boardPerson `json:"members"`
 }
 
 type member struct {
@@ -93,12 +102,33 @@ func inviteToken(r *http.Request) (string, error) {
 }
 
 func (a *App) listWorkspaces(w http.ResponseWriter, r *http.Request, u User) error {
-	rows, err := a.db.Query(r.Context(), `SELECT w.id, w.name, m.role, b.id, b.name FROM workspace_members m
-		JOIN workspaces w ON w.id = m.workspace_id
-		LEFT JOIN boards b ON b.workspace_id = w.id
-		WHERE m.user_id = $1 ORDER BY w.id, b.id`, u.ID)
+	today := r.URL.Query().Get("today")
+	if today == "" {
+		today = time.Now().Format(time.DateOnly)
+	} else if !validDate(today) {
+		return apiError{http.StatusBadRequest, "Tanggal hari ini tidak valid"}
+	}
+	out, err := a.loadWorkspaces(r.Context(), u.ID, today)
 	if err != nil {
 		return err
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// loadWorkspaces memakai tiga query dalam satu snapshot, berapa pun jumlah workspace dan board.
+func (a *App) loadWorkspaces(ctx context.Context, userID int64, today string) ([]workspaceSummary, error) {
+	tx, err := a.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx, `SELECT w.id, w.name, m.role, b.id, b.name FROM workspace_members m
+		JOIN workspaces w ON w.id = m.workspace_id
+		LEFT JOIN boards b ON b.workspace_id = w.id
+		WHERE m.user_id = $1 ORDER BY w.id, b.id`, userID)
+	if err != nil {
+		return nil, err
 	}
 	out := []workspaceSummary{}
 	var ws workspaceSummary
@@ -111,14 +141,66 @@ func (a *App) listWorkspaces(w http.ResponseWriter, r *http.Request, u User) err
 		}
 		if boardID != nil {
 			last := &out[len(out)-1]
-			last.Boards = append(last.Boards, boardRef{*boardID, *boardName})
+			last.Boards = append(last.Boards, boardRef{ID: *boardID, Name: *boardName, Lists: []listCount{}})
 		}
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writeJSON(w, http.StatusOK, out)
+	// Pointer diambil setelah semua slice selesai tumbuh.
+	workspaces, boards := map[int64]*workspaceSummary{}, map[int64]*boardRef{}
+	for i := range out {
+		workspaces[out[i].ID] = &out[i]
+		for j := range out[i].Boards {
+			boards[out[i].Boards[j].ID] = &out[i].Boards[j]
+		}
+	}
+
+	rows, err = tx.Query(ctx, `SELECT m.workspace_id, u.id, u.name FROM workspace_members me
+		JOIN workspace_members m ON m.workspace_id = me.workspace_id
+		JOIN users u ON u.id = m.user_id
+		WHERE me.user_id = $1 ORDER BY u.name, u.id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	var wsID int64
+	var p boardPerson
+	_, err = pgx.ForEachRow(rows, []any{&wsID, &p.ID, &p.Name}, func() error {
+		workspaces[wsID].Members = append(workspaces[wsID].Members, p)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Aturan "selesai" (frontend sama): card di list paling kanan tidak terlambat, kecuali list itu satu-satunya.
+	rows, err = tx.Query(ctx, `SELECT l.board_id, l.name, count(c.id),
+			count(c.id) FILTER (WHERE c.due_date < $2::date AND (l.position < l.rightmost OR l.total = 1))
+		FROM (SELECT l.*, max(l.position) OVER w AS rightmost, count(*) OVER w AS total
+			FROM workspace_members m
+			JOIN boards b ON b.workspace_id = m.workspace_id
+			JOIN lists l ON l.board_id = b.id
+			WHERE m.user_id = $1
+			WINDOW w AS (PARTITION BY l.board_id)) l
+		LEFT JOIN cards c ON c.list_id = l.id
+		GROUP BY l.board_id, l.id, l.name, l.position
+		ORDER BY l.position, l.id`, userID, today)
+	if err != nil {
+		return nil, err
+	}
+	var id int64
+	var l listCount
+	var overdue int
+	_, err = pgx.ForEachRow(rows, []any{&id, &l.Name, &l.CardCount, &overdue}, func() error {
+		boards[id].Lists = append(boards[id].Lists, l)
+		boards[id].OverdueCount += overdue
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 func (a *App) createWorkspace(w http.ResponseWriter, r *http.Request, u User) error {
@@ -136,7 +218,8 @@ func (a *App) createWorkspace(w http.ResponseWriter, r *http.Request, u User) er
 		return err
 	}
 	defer tx.Rollback(ctx)
-	ws := workspaceSummary{Name: name, Role: roleOwner, Boards: []boardRef{}}
+	ws := workspaceSummary{Name: name, Role: roleOwner, Boards: []boardRef{},
+		Members: []boardPerson{{u.ID, u.Name}}}
 	err = tx.QueryRow(ctx, `INSERT INTO workspaces (name, invite_token) VALUES ($1, $2) RETURNING id`,
 		name, newInviteToken()).Scan(&ws.ID)
 	if err != nil {

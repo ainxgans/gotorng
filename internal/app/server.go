@@ -189,6 +189,12 @@ func checkText(s, field string, min, max int) (string, error) {
 	return s, nil
 }
 
+// validDate memeriksa format YYYY-MM-DD; Postgres tidak mengenal tahun 0.
+func validDate(s string) bool {
+	t, err := time.Parse(time.DateOnly, s)
+	return err == nil && t.Year() >= 1
+}
+
 func pathID(r *http.Request, name string) (int64, error) {
 	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
 	if err != nil || id <= 0 {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -82,7 +83,8 @@ func TestWorkspaceCreateAndList(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &first); err != nil {
 		t.Fatal(err)
 	}
-	if want := fmt.Sprintf(`{"id":%d,"name":"Satu","role":"owner","boards":[]}`, first.ID); got != want {
+	aniOnly := fmt.Sprintf(`"members":[{"id":%d,"name":"ani"}]`, ani.ID)
+	if want := fmt.Sprintf(`{"id":%d,"name":"Satu","role":"owner","boards":[],%s}`, first.ID, aniOnly); got != want {
 		t.Errorf("create = %s, mau %s", got, want)
 	}
 	second := ta.workspace(budi, ani)
@@ -90,8 +92,10 @@ func TestWorkspaceCreateAndList(t *testing.T) {
 	ta.scan(&b1, `INSERT INTO boards (workspace_id, name) VALUES ($1, 'Z') RETURNING id`, first.ID)
 	ta.scan(&b2, `INSERT INTO boards (workspace_id, name) VALUES ($1, 'A') RETURNING id`, first.ID)
 
-	want := fmt.Sprintf(`[{"id":%d,"name":"Satu","role":"owner","boards":[{"id":%d,"name":"Z"},{"id":%d,"name":"A"}]},`+
-		`{"id":%d,"name":"Tim","role":"member","boards":[]}]`, first.ID, b1, b2, second)
+	empty := `"lists":[],"overdueCount":0`
+	want := fmt.Sprintf(`[{"id":%d,"name":"Satu","role":"owner","boards":[{"id":%d,"name":"Z",%s},{"id":%d,"name":"A",%s}],%s},`+
+		`{"id":%d,"name":"Tim","role":"member","boards":[],"members":[{"id":%d,"name":"ani"},{"id":%d,"name":"budi"}]}]`,
+		first.ID, b1, empty, b2, empty, aniOnly, second, ani.ID, budi.ID)
 	if got := getJSON(t, ani, "GET", "/api/workspaces", nil, 200); got != want {
 		t.Errorf("list = %s, mau %s", got, want)
 	}
@@ -337,5 +341,138 @@ func TestRemoveLocksBoardsFirst(t *testing.T) {
 	}
 	if code := <-done; code != 204 {
 		t.Errorf("status %d", code)
+	}
+}
+
+func workspaces(t *testing.T, c *testClient, query string) []workspaceSummary {
+	t.Helper()
+	var out []workspaceSummary
+	if code := c.do("GET", "/api/workspaces"+query, nil, &out); code != 200 {
+		t.Fatalf("GET workspaces%s: %d", query, code)
+	}
+	return out
+}
+
+func (ta *testApp) dueCard(list int64, due any) {
+	ta.t.Helper()
+	id := ta.insertCard(list, "C")
+	if _, err := ta.db.Exec(context.Background(), `UPDATE cards SET due_date = $2 WHERE id = $1`, id, due); err != nil {
+		ta.t.Fatal(err)
+	}
+}
+
+func TestWorkspaceSummary(t *testing.T) {
+	ta := newTestApp(t)
+	zaki, ani := ta.user("zaki"), ta.user("ani")
+	ani2 := ta.client()
+	var u User
+	if code := ani2.do("POST", "/api/register", map[string]string{"email": "ani2@test.id", "name": "ani", "password": "rahasia123"}, &u); code != 201 {
+		t.Fatalf("register: %d", code)
+	}
+	board := ta.board(zaki, ta.workspace(zaki, ani2, ani))
+	a := ta.list(zaki, board, "A")
+	ta.list(zaki, board, "B")
+	c := ta.list(zaki, board, "C")
+	expect(t, zaki, "POST", listPath(c)+"/move", map[string]any{"beforeListId": a}, 204)
+	ta.insertCard(a, "1")
+	ta.insertCard(a, "2")
+	ta.insertCard(c, "3")
+
+	got := getJSON(t, zaki, "GET", "/api/workspaces", nil, 200)
+	for _, want := range []string{
+		`"lists":[{"name":"C","cardCount":1},{"name":"A","cardCount":2},{"name":"B","cardCount":0}]`,
+		fmt.Sprintf(`"members":[{"id":%d,"name":"ani"},{"id":%d,"name":"ani"},{"id":%d,"name":"zaki"}]`, ani.ID, u.ID, zaki.ID),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("tidak ada %s di %s", want, got)
+		}
+	}
+	if strings.Contains(got, "email") {
+		t.Errorf("email bocor: %s", got)
+	}
+}
+
+func TestOverdueCount(t *testing.T) {
+	ta := newTestApp(t)
+	ani := ta.user("ani")
+	ws := ta.workspace(ani)
+	board := ta.board(ani, ws)
+	todo, done := ta.list(ani, board, "Todo"), ta.list(ani, board, "Done")
+	single := ta.list(ani, ta.board(ani, ws), "Satu-satunya")
+	for _, due := range []any{"2026-03-09", "2026-03-10", "2026-03-11", nil} {
+		ta.dueCard(todo, due)
+	}
+	ta.dueCard(done, "2026-03-09")
+	ta.dueCard(single, "2026-03-09")
+
+	check := func(query string, first, second int) {
+		t.Helper()
+		b := workspaces(t, ani, query)[0].Boards
+		if b[0].OverdueCount != first || b[1].OverdueCount != second {
+			t.Errorf("%s: overdue = %d, %d; mau %d, %d", query, b[0].OverdueCount, b[1].OverdueCount, first, second)
+		}
+	}
+	check("?today=2026-03-10", 1, 1)
+	check("?today=2026-03-12", 3, 1)
+	check("?today=2026-03-09", 0, 0)
+
+	// List paling kanan ditentukan posisi, walau posisinya berlubang.
+	if _, err := ta.db.Exec(context.Background(), `UPDATE lists SET position = 7 WHERE id = $1`, todo); err != nil {
+		t.Fatal(err)
+	}
+	check("?today=2026-03-10", 1, 1)
+	if _, err := ta.db.Exec(context.Background(), `UPDATE lists SET position = 9 WHERE id = $1`, done); err != nil {
+		t.Fatal(err)
+	}
+	check("?today=2026-03-12", 3, 1)
+
+	// Tanpa today dipakai tanggal server.
+	ta.dueCard(todo, time.Now().AddDate(0, 0, -2).Format(time.DateOnly))
+	ta.dueCard(todo, time.Now().AddDate(0, 0, 2).Format(time.DateOnly))
+	now := workspaces(t, ani, "?today="+time.Now().Format(time.DateOnly))[0].Boards[0].OverdueCount
+	check("", now, 1)
+	check("?today=", now, 1)
+}
+
+func TestWorkspaceTodayInvalid(t *testing.T) {
+	ta := newTestApp(t)
+	ani := ta.user("ani")
+	for _, today := range []string{"2026-02-30", "0000-01-01", "2026-1-1", "besok", "2026-01-01T00:00:00Z"} {
+		expect(t, ani, "GET", "/api/workspaces?today="+today, nil, 400)
+	}
+}
+
+func TestWorkspaceSummaryScope(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+	mine, theirs := ta.workspace(ani), ta.workspace(budi)
+	other := ta.workspace(ani, budi)
+	for i, w := range []struct {
+		c  *testClient
+		ws int64
+	}{{ani, mine}, {budi, theirs}, {ani, other}} {
+		list := ta.list(w.c, ta.board(w.c, w.ws), "L")
+		ta.list(w.c, ta.board(w.c, w.ws), "kosong")
+		for range i + 1 {
+			ta.dueCard(list, "2026-03-09")
+		}
+	}
+
+	got := workspaces(t, ani, "?today=2026-03-10")
+	if len(got) != 2 || got[0].ID != mine || got[1].ID != other {
+		t.Fatalf("workspaces = %+v", got)
+	}
+	for i, want := range []struct{ cards, members int }{{1, 1}, {3, 2}} {
+		w := got[i]
+		if len(w.Members) != want.members || len(w.Boards) != 2 {
+			t.Fatalf("workspace %d = %+v", i, w)
+		}
+		first, second := w.Boards[0], w.Boards[1]
+		if !slices.Equal(first.Lists, []listCount{{"L", want.cards}}) || first.OverdueCount != want.cards {
+			t.Errorf("workspace %d board 1 = %+v", i, first)
+		}
+		if !slices.Equal(second.Lists, []listCount{{"kosong", 0}}) || second.OverdueCount != 0 {
+			t.Errorf("workspace %d board 2 = %+v", i, second)
+		}
 	}
 }

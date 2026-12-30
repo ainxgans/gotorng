@@ -20,10 +20,12 @@ type boardPerson struct {
 }
 
 type boardCard struct {
-	ID         int64   `json:"id"`
-	Title      string  `json:"title"`
-	AssigneeID *int64  `json:"assigneeId"`
-	DueDate    *string `json:"dueDate"`
+	ID             int64   `json:"id"`
+	Title          string  `json:"title"`
+	AssigneeID     *int64  `json:"assigneeId"`
+	DueDate        *string `json:"dueDate"`
+	CommentCount   int     `json:"commentCount"`
+	HasDescription bool    `json:"hasDescription"`
 }
 
 type boardList struct {
@@ -33,12 +35,13 @@ type boardList struct {
 }
 
 type boardView struct {
-	ID          int64         `json:"id"`
-	Name        string        `json:"name"`
-	WorkspaceID int64         `json:"workspaceId"`
-	Role        string        `json:"role"`
-	Members     []boardPerson `json:"members"`
-	Lists       []boardList   `json:"lists"`
+	ID            int64         `json:"id"`
+	Name          string        `json:"name"`
+	WorkspaceID   int64         `json:"workspaceId"`
+	WorkspaceName string        `json:"workspaceName"`
+	Role          string        `json:"role"`
+	Members       []boardPerson `json:"members"`
+	Lists         []boardList   `json:"lists"`
 }
 
 type accessFunc func(ctx context.Context, q querier, id, userID int64) (access, error)
@@ -134,7 +137,7 @@ func (a *App) createBoard(w http.ResponseWriter, r *http.Request, u User) error 
 	if err != nil {
 		return err
 	}
-	b := boardRef{Name: name}
+	b := boardRef{Name: name, Lists: []listCount{}}
 	// FOR SHARE: menunggu pengeluaran anggota yang belum commit.
 	err = a.db.QueryRow(r.Context(), `INSERT INTO boards (workspace_id, name)
 		SELECT workspace_id, $2 FROM workspace_members WHERE workspace_id = $1 AND user_id = $3 FOR SHARE
@@ -179,7 +182,8 @@ func (a *App) loadBoard(ctx context.Context, id, userID int64) (boardView, error
 		return v, err
 	}
 	v.WorkspaceID, v.Role = acc.WorkspaceID, acc.Role
-	if err := tx.QueryRow(ctx, `SELECT name FROM boards WHERE id = $1`, id).Scan(&v.Name); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT b.name, w.name FROM boards b JOIN workspaces w ON w.id = b.workspace_id
+		WHERE b.id = $1`, id).Scan(&v.Name, &v.WorkspaceName); err != nil {
 		return v, err
 	}
 	rows, err := tx.Query(ctx, `SELECT u.id, u.name FROM workspace_members m JOIN users u ON u.id = m.user_id
@@ -191,7 +195,8 @@ func (a *App) loadBoard(ctx context.Context, id, userID int64) (boardView, error
 		return v, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT l.id, l.name, c.id, c.title, c.assignee_id, to_char(c.due_date, 'YYYY-MM-DD')
+	rows, err = tx.Query(ctx, `SELECT l.id, l.name, c.id, c.title, c.assignee_id, to_char(c.due_date, 'YYYY-MM-DD'),
+			(SELECT count(*) FROM comments co WHERE co.card_id = c.id), coalesce(c.description <> '', false)
 		FROM lists l LEFT JOIN cards c ON c.list_id = l.id
 		WHERE l.board_id = $1 ORDER BY l.position, l.id, c.position, c.id`, id)
 	if err != nil {
@@ -200,14 +205,16 @@ func (a *App) loadBoard(ctx context.Context, id, userID int64) (boardView, error
 	var l boardList
 	var cardID, assignee *int64
 	var title, due *string
-	_, err = pgx.ForEachRow(rows, []any{&l.ID, &l.Name, &cardID, &title, &assignee, &due}, func() error {
+	var comments int
+	var hasDesc bool
+	_, err = pgx.ForEachRow(rows, []any{&l.ID, &l.Name, &cardID, &title, &assignee, &due, &comments, &hasDesc}, func() error {
 		if len(v.Lists) == 0 || v.Lists[len(v.Lists)-1].ID != l.ID {
 			l.Cards = []boardCard{}
 			v.Lists = append(v.Lists, l)
 		}
 		if cardID != nil {
 			last := &v.Lists[len(v.Lists)-1]
-			last.Cards = append(last.Cards, boardCard{*cardID, *title, assignee, due})
+			last.Cards = append(last.Cards, boardCard{*cardID, *title, assignee, due, comments, hasDesc})
 		}
 		return nil
 	})
