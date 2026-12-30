@@ -32,7 +32,15 @@ var (
 )
 
 // dummyHash dibandingkan saat email tidak dikenal supaya waktu responsnya mirip.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
+// Diturunkan hanya oleh test; dummyHash harus memakai cost yang sama.
+var bcryptCost = bcrypt.DefaultCost
+
+var dummyHash = newDummyHash()
+
+func newDummyHash() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("dummy-password"), bcryptCost)
+	return h
+}
 
 type User struct {
 	ID    int64  `json:"id"`
@@ -55,7 +63,7 @@ func hashPassword(password string) ([]byte, error) {
 	if len(password) > maxPassword {
 		return nil, apiError{http.StatusBadRequest, "Password maksimal 72 byte"}
 	}
-	return bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	return bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 }
 
 func tokenHash(token string) []byte {

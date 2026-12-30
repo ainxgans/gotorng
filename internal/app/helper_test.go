@@ -18,7 +18,13 @@ import (
 	"gotong/migrations"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 )
+
+func init() {
+	bcryptCost = bcrypt.MinCost
+	dummyHash = newDummyHash()
+}
 
 type testApp struct {
 	t   *testing.T
