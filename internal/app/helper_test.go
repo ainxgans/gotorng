@@ -106,28 +106,33 @@ func (ta *testApp) user(name string) *testClient {
 }
 
 // do mengirim body sebagai JSON dan, bila out tidak nil, men-decode respons ke out.
+// Aman dipanggil dari goroutine lain: kegagalan dilaporkan dengan Error dan hasilnya 0.
 func (c *testClient) do(method, path string, body, out any) int {
 	c.t.Helper()
 	var r io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			c.t.Fatal(err)
+			c.t.Error(err)
+			return 0
 		}
 		r = bytes.NewReader(b)
 	}
 	req, err := http.NewRequest(method, c.url+path, r)
 	if err != nil {
-		c.t.Fatal(err)
+		c.t.Error(err)
+		return 0
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		c.t.Fatal(err)
+		c.t.Error(err)
+		return 0
 	}
 	defer res.Body.Close()
 	if out != nil {
 		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
-			c.t.Fatalf("%s %s: decode: %v", method, path, err)
+			c.t.Errorf("%s %s: decode: %v", method, path, err)
+			return 0
 		}
 	}
 	return res.StatusCode

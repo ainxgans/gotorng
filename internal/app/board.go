@@ -79,7 +79,8 @@ func (a *App) pathAccess(r *http.Request, u User, check accessFunc) (int64, acce
 }
 
 // boardTx menjalankan fn sambil mengunci baris board; semua tulisan di dalam board lewat sini.
-func (a *App) boardTx(ctx context.Context, boardID int64, fn func(pgx.Tx) error) error {
+// Keanggotaan diperiksa lagi setelah lock, karena user bisa dikeluarkan selagi menunggu.
+func (a *App) boardTx(ctx context.Context, boardID, userID int64, fn func(pgx.Tx) error) error {
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -91,6 +92,9 @@ func (a *App) boardTx(ctx context.Context, boardID int64, fn func(pgx.Tx) error)
 		return errNotFound
 	}
 	if err != nil {
+		return err
+	}
+	if _, err := boardAccess(ctx, tx, boardID, userID); err != nil {
 		return err
 	}
 	if err := fn(tx); err != nil {
@@ -134,31 +138,37 @@ func (a *App) createBoard(w http.ResponseWriter, r *http.Request, u User) error 
 }
 
 func (a *App) getBoard(w http.ResponseWriter, r *http.Request, u User) error {
-	id, acc, err := a.pathAccess(r, u, boardAccess)
+	id, err := pathID(r, "id")
 	if err != nil {
 		return err
 	}
-	v, err := a.loadBoard(r.Context(), id, acc)
+	v, err := a.loadBoard(r.Context(), id, u.ID)
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, v)
 }
 
+// snapshot memulai transaksi baca yang melihat satu keadaan database.
+func (a *App) snapshot(ctx context.Context) (pgx.Tx, error) {
+	return a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+}
+
 // loadBoard membaca dari satu snapshot, jadi card yang sedang dipindah tidak dobel atau hilang.
-func (a *App) loadBoard(ctx context.Context, id int64, acc access) (boardView, error) {
-	v := boardView{ID: id, WorkspaceID: acc.WorkspaceID, Role: acc.Role, Lists: []boardList{}}
-	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+func (a *App) loadBoard(ctx context.Context, id, userID int64) (boardView, error) {
+	v := boardView{ID: id, Lists: []boardList{}}
+	tx, err := a.snapshot(ctx)
 	if err != nil {
 		return v, err
 	}
 	defer tx.Rollback(ctx)
 
-	err = tx.QueryRow(ctx, `SELECT name FROM boards WHERE id = $1`, id).Scan(&v.Name)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, errNotFound
-	}
+	acc, err := boardAccess(ctx, tx, id, userID)
 	if err != nil {
+		return v, err
+	}
+	v.WorkspaceID, v.Role = acc.WorkspaceID, acc.Role
+	if err := tx.QueryRow(ctx, `SELECT name FROM boards WHERE id = $1`, id).Scan(&v.Name); err != nil {
 		return v, err
 	}
 	rows, err := tx.Query(ctx, `SELECT u.id, u.name FROM workspace_members m JOIN users u ON u.id = m.user_id
@@ -206,7 +216,7 @@ func (a *App) renameBoard(w http.ResponseWriter, r *http.Request, u User) error 
 		return err
 	}
 	ctx := r.Context()
-	err = a.boardTx(ctx, id, func(tx pgx.Tx) error {
+	err = a.boardTx(ctx, id, u.ID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE boards SET name = $2 WHERE id = $1`, id, name)
 		return err
 	})
@@ -226,7 +236,7 @@ func (a *App) deleteBoard(w http.ResponseWriter, r *http.Request, u User) error 
 		return err
 	}
 	ctx := r.Context()
-	err = a.boardTx(ctx, id, func(tx pgx.Tx) error {
+	err = a.boardTx(ctx, id, u.ID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM boards WHERE id = $1`, id)
 		return err
 	})
@@ -248,7 +258,7 @@ func (a *App) createList(w http.ResponseWriter, r *http.Request, u User) error {
 	}
 	ctx := r.Context()
 	l := boardList{Name: name, Cards: []boardCard{}}
-	err = a.boardTx(ctx, board, func(tx pgx.Tx) error {
+	err = a.boardTx(ctx, board, u.ID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `INSERT INTO lists (board_id, name, position)
 			SELECT $1, $2, coalesce(max(position) + 1, 0) FROM lists WHERE board_id = $1 RETURNING id`,
 			board, name).Scan(&l.ID)
@@ -269,7 +279,7 @@ func (a *App) renameList(w http.ResponseWriter, r *http.Request, u User) error {
 		return err
 	}
 	ctx := r.Context()
-	err = a.boardTx(ctx, acc.BoardID, func(tx pgx.Tx) error {
+	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE lists SET name = $2 WHERE id = $1`, id, name)
 		if err == nil && tag.RowsAffected() == 0 {
 			return errNotFound
@@ -295,7 +305,7 @@ func (a *App) moveList(w http.ResponseWriter, r *http.Request, u User) error {
 		return err
 	}
 	ctx := r.Context()
-	err = a.boardTx(ctx, acc.BoardID, func(tx pgx.Tx) error {
+	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id FROM lists WHERE board_id = $1 ORDER BY position, id`, acc.BoardID)
 		if err != nil {
 			return err
@@ -322,7 +332,7 @@ func (a *App) deleteList(w http.ResponseWriter, r *http.Request, u User) error {
 		return err
 	}
 	ctx := r.Context()
-	err = a.boardTx(ctx, acc.BoardID, func(tx pgx.Tx) error {
+	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
 		var hasCards bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cards WHERE list_id = l.id) FROM lists l WHERE l.id = $1`,
 			id).Scan(&hasCards)

@@ -72,13 +72,16 @@ func TestBoardCRUD(t *testing.T) {
 	if _, err := ta.db.Exec(context.Background(), `UPDATE cards SET assignee_id = $2, due_date = '2027-01-05' WHERE id = $1`, c2, mem.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := ta.db.Exec(context.Background(), `UPDATE cards SET position = 1 - position WHERE list_id = $1`, l.ID); err != nil {
+		t.Fatal(err)
+	}
 	expect(t, mem, "PATCH", boardPath(b.ID), map[string]string{"name": "Rilis"}, 204)
 	expect(t, mem, "PATCH", listPath(l.ID), map[string]string{"name": "Antre"}, 204)
 
 	want = fmt.Sprintf(`{"id":%d,"name":"Rilis","workspaceId":%d,"role":"owner",%s,"lists":[`+
-		`{"id":%d,"name":"Antre","cards":[{"id":%d,"title":"satu","assigneeId":null,"dueDate":null},`+
-		`{"id":%d,"title":"dua","assigneeId":%d,"dueDate":"2027-01-05"}]},`+
-		`{"id":%d,"name":"Done","cards":[]}]}`, b.ID, ws, members, l.ID, c1, c2, mem.ID, done)
+		`{"id":%d,"name":"Antre","cards":[{"id":%d,"title":"dua","assigneeId":%d,"dueDate":"2027-01-05"},`+
+		`{"id":%d,"title":"satu","assigneeId":null,"dueDate":null}]},`+
+		`{"id":%d,"name":"Done","cards":[]}]}`, b.ID, ws, members, l.ID, c2, mem.ID, c1, done)
 	if got := getJSON(t, owner, "GET", boardPath(b.ID), nil, 200); got != want {
 		t.Errorf("board = %s\nmau %s", got, want)
 	}
@@ -197,12 +200,45 @@ func TestListConcurrentCreate(t *testing.T) {
 	}
 }
 
+// whileBoardLocked mengunci board, menjalankan change, lalu commit setelah request terbukti menunggu lock.
+func (ta *testApp) whileBoardLocked(board int64, request func(), change string, args ...any) {
+	ta.t.Helper()
+	ctx := context.Background()
+	tx, err := ta.db.Begin(ctx)
+	if err != nil {
+		ta.t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT id FROM boards WHERE id = $1 FOR UPDATE`, board); err != nil {
+		ta.t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, change, args...); err != nil {
+		ta.t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		request()
+	}()
+	for waiting, deadline := false, time.Now().Add(5*time.Second); !waiting; time.Sleep(5 * time.Millisecond) {
+		ta.scan(&waiting, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`)
+		if time.Now().After(deadline) {
+			ta.t.Fatal("request tidak menunggu lock board")
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		ta.t.Fatal(err)
+	}
+	<-done
+}
+
 // List lolos pemeriksaan akses, lalu dihapus selagi request menunggu lock board.
 func TestListDeletedWhileWaiting(t *testing.T) {
 	ta := newTestApp(t)
 	ani := ta.user("ani")
 	board := ta.board(ani, ta.workspace(ani))
-	ctx := context.Background()
 
 	for _, e := range []struct {
 		method, suffix string
@@ -213,34 +249,41 @@ func TestListDeletedWhileWaiting(t *testing.T) {
 		{"DELETE", "", nil},
 	} {
 		list := ta.list(ani, board, "A")
-		tx, err := ta.db.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback(ctx)
-		if _, err := tx.Exec(ctx, `SELECT id FROM boards WHERE id = $1 FOR UPDATE`, board); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM lists WHERE id = $1`, list); err != nil {
-			t.Fatal(err)
-		}
-
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
+		ta.whileBoardLocked(board, func() {
 			expect(t, ani, e.method, listPath(list)+e.suffix, e.body, 404)
-		}()
-		for waiting, deadline := false, time.Now().Add(5*time.Second); !waiting; time.Sleep(5 * time.Millisecond) {
-			ta.scan(&waiting, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-				WHERE datname = current_database() AND wait_event_type = 'Lock')`)
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: request tidak menunggu lock board", e.method)
-			}
-		}
-		if err := tx.Commit(ctx); err != nil {
+		}, `DELETE FROM lists WHERE id = $1`, list)
+	}
+}
+
+// Anggota lolos pemeriksaan akses, lalu dikeluarkan selagi request menunggu lock board.
+func TestMemberRemovedWhileWaiting(t *testing.T) {
+	ta := newTestApp(t)
+	ani, budi := ta.user("ani"), ta.user("budi")
+	ws := ta.workspace(ani, budi)
+	board := ta.board(ani, ws)
+	list := ta.list(ani, board, "A")
+
+	for _, e := range []struct {
+		method, path string
+		body         any
+	}{
+		{"PATCH", boardPath(board), map[string]string{"name": "X"}},
+		{"POST", boardPath(board) + "/lists", map[string]string{"name": "X"}},
+		{"PATCH", listPath(list), map[string]string{"name": "X"}},
+	} {
+		if _, err := ta.db.Exec(context.Background(), `INSERT INTO workspace_members (workspace_id, user_id, role)
+			VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING`, ws, budi.ID); err != nil {
 			t.Fatal(err)
 		}
-		<-done
+		ta.whileBoardLocked(board, func() {
+			expect(t, budi, e.method, e.path, e.body, 404)
+		}, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, ws, budi.ID)
+	}
+
+	var got string
+	ta.scan(&got, `SELECT b.name || ':' || string_agg(l.name, ',') FROM boards b JOIN lists l ON l.board_id = b.id GROUP BY b.id`)
+	if got != "Papan:A" {
+		t.Errorf("isi = %s, mau Papan:A", got)
 	}
 }
 
@@ -260,7 +303,11 @@ func TestCardAccessAndActivity(t *testing.T) {
 		t.Errorf("orang luar: %v", err)
 	}
 
-	err = ta.app.boardTx(ctx, board, func(tx pgx.Tx) error {
+	if _, err := ta.app.loadBoard(ctx, board, out.ID); err != errNotFound {
+		t.Errorf("loadBoard orang luar: %v", err)
+	}
+
+	err = ta.app.boardTx(ctx, board, ani.ID, func(tx pgx.Tx) error {
 		if err := logActivity(ctx, tx, board, &card, ani.ID, "moved", map[string]any{"to": "B"}); err != nil {
 			return err
 		}
