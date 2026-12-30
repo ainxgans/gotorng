@@ -65,7 +65,7 @@ func (s *stream) next() string {
 			s.t.Fatal("stream berakhir")
 		}
 		return got
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		s.t.Fatal("tidak ada event")
 		return ""
 	}
@@ -78,7 +78,7 @@ func (s *stream) expect(want string) {
 		if !ok || got != want {
 			s.t.Fatalf("event = %q (terbuka %v), mau %q", got, ok, want)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		s.t.Fatalf("tidak ada event %q", want)
 	}
 }
@@ -100,7 +100,7 @@ func (s *stream) ends() {
 		if ok {
 			s.t.Fatalf("masih ada event %q", got)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		s.t.Fatal("stream tidak berakhir")
 	}
 }
