@@ -42,7 +42,7 @@ APP_ENV=production TRUST_PROXY=true ADDR=127.0.0.1:8080 \
 
 Jalankan di belakang reverse proxy dengan HTTPS dan HTTP/2. Dengan `APP_ENV=production` cookie session hanya dikirim lewat HTTPS, jadi login tidak akan berfungsi lewat HTTP biasa. Proxy tidak boleh mem-buffer atau memutus cepat `/api/boards/{id}/events` (SSE).
 
-Proxy harus mengisi `X-Forwarded-For`. Tanpa `TRUST_PROXY=true`, semua orang terbaca memakai IP proxy, jadi satu tim berbagi satu batas login dan siapa pun bisa mengunci semuanya. `ADDR=127.0.0.1:8080` diperlukan karena request yang langsung ke aplikasi bisa memalsukan header itu. Kalau proxy ada di host lain, pakai alamat yang bisa dijangkaunya dan batasi port itu dengan firewall agar hanya proxy yang bisa masuk.
+Proxy harus mengisi `X-Forwarded-For`. Tanpa `TRUST_PROXY=true`, semua orang terbaca memakai IP proxy, jadi satu tim berbagi satu batas login dan daftar, dan siapa pun bisa mengunci semuanya. `ADDR=127.0.0.1:8080` diperlukan karena request yang langsung ke aplikasi bisa memalsukan header itu. Kalau proxy ada di host lain, pakai alamat yang bisa dijangkaunya dan batasi port itu dengan firewall agar hanya proxy yang bisa masuk.
 
 ### Variabel lingkungan
 
@@ -51,7 +51,7 @@ Proxy harus mengisi `X-Forwarded-For`. Tanpa `TRUST_PROXY=true`, semua orang ter
 | `DATABASE_URL` | `postgres://gotong:gotong@localhost:5433/gotong` | Koneksi Postgres |
 | `ADDR` | `:8080` | Alamat listen |
 | `APP_ENV` | kosong | `production` membuat cookie `Secure` |
-| `TRUST_PROXY` | kosong | `true` membaca IP klien dari `X-Forwarded-For` untuk batas login. Aktifkan hanya di belakang proxy yang mengisi header itu, dan hanya kalau aplikasi tidak bisa diakses langsung |
+| `TRUST_PROXY` | kosong | `true` membaca IP klien dari `X-Forwarded-For` untuk batas login dan daftar. Aktifkan hanya di belakang proxy yang mengisi header itu, dan hanya kalau aplikasi tidak bisa diakses langsung |
 | `TEST_DATABASE_URL` | sama dengan default `DATABASE_URL` | Hanya untuk test Go |
 
 ## Reset password
@@ -91,5 +91,5 @@ Untuk Postgres di luar Docker, pakai `pg_dump -Fc "$DATABASE_URL" > gotong.dump`
 
 ## Batasan
 
-- **Hanya satu instance.** Sinyal realtime, status online, dan batas percobaan login disimpan di memori proses.
+- **Hanya satu instance.** Sinyal realtime, status online, dan batas percobaan login serta daftar disimpan di memori proses.
 - **Maksimal sekitar 6 tab board per browser tanpa HTTP/2.** Tiap tab memegang satu koneksi SSE, dan browser membatasi sekitar 6 koneksi HTTP/1.1 per host. Aplikasi ini sendiri hanya melayani HTTP/1.1, jadi pakai proxy HTTP/2 di production.

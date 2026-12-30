@@ -374,3 +374,67 @@ func TestResetPassword(t *testing.T) {
 		}
 	}
 }
+
+func TestRegisterRateLimit(t *testing.T) {
+	ta := newTestApp(t)
+	c := ta.client()
+	for i := range 10 {
+		if code := register(ta.client(), "u"+strconv.Itoa(i)+"@test.id", "rahasia123"); code != 201 {
+			t.Fatalf("daftar %d: %d", i+1, code)
+		}
+	}
+	var out map[string]string
+	code := c.do("POST", "/api/register", creds{"email": "lagi@test.id", "name": "B", "password": "rahasia123"}, &out)
+	if code != 429 || out["error"] != "Terlalu banyak percobaan daftar, coba lagi nanti" {
+		t.Fatalf("daftar ke-11: %d %v", code, out)
+	}
+	if code := login(c, "u0@test.id", "rahasia123"); code != 200 {
+		t.Fatalf("login setelah batas daftar: %d", code)
+	}
+}
+
+func TestClientIPKey(t *testing.T) {
+	for _, tc := range []struct{ remote, forwarded, want string }{
+		{"10.0.0.1:5000", "", "10.0.0.1"},
+		{"[2001:db8:1:2:aaaa:bbbb:cccc:dddd]:5000", "", "2001:db8:1:2::/64"},
+		{"[2001:db8:1:2::1]:5000", "", "2001:db8:1:2::/64"},
+		{"[2001:db8:1:3::1]:5000", "", "2001:db8:1:3::/64"},
+		{"[::ffff:10.0.0.1]:5000", "", "10.0.0.1"},
+		{"[fe80::1%eth0]:5000", "", "fe80::/64"},
+		{"10.0.0.1:5000", "1.2.3.4, 2001:db8::5", "2001:db8::/64"},
+		{"10.0.0.1:5000", "::ffff:1.2.3.4", "1.2.3.4"},
+		{"10.0.0.1:5000", "bukan-ip", "10.0.0.1"},
+		{"@", "", "@"},
+	} {
+		a := New(nil, fstest.MapFS{}, Config{TrustProxy: true})
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = tc.remote
+		if tc.forwarded != "" {
+			r.Header.Set("X-Forwarded-For", tc.forwarded)
+		}
+		if got := a.clientIP(r); got != tc.want {
+			t.Errorf("%q %q: %q, mau %q", tc.remote, tc.forwarded, got, tc.want)
+		}
+	}
+}
+
+func TestDeleteExpiredSessions(t *testing.T) {
+	ta := newTestApp(t)
+	aktif, lama := ta.user("aktif"), ta.user("lama")
+	ctx := context.Background()
+	if _, err := ta.db.Exec(ctx, `UPDATE sessions SET expires_at = now() - interval '1 second' WHERE user_id = $1`,
+		lama.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteExpiredSessions(ctx, ta.db); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	ta.scan(&n, `SELECT count(*) FROM sessions`)
+	if n != 1 {
+		t.Fatalf("sessions: %d, mau 1", n)
+	}
+	if code := aktif.do("GET", "/api/me", nil, nil); code != 200 {
+		t.Fatalf("session aktif: %d", code)
+	}
+}

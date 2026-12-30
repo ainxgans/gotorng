@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -104,11 +105,18 @@ func (a *App) boardTx(ctx context.Context, boardID, userID int64, fn func(pgx.Tx
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commit(ctx, tx); err != nil {
 		return err
 	}
 	a.hub.changed(boardID)
 	return nil
+}
+
+// commit tidak ikut batal saat klien putus, supaya perubahan yang tersimpan selalu diikuti sinyal.
+func commit(ctx context.Context, tx pgx.Tx) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return tx.Commit(ctx)
 }
 
 func logActivity(ctx context.Context, tx pgx.Tx, boardID int64, cardID *int64, userID int64, kind string, data map[string]any) error {

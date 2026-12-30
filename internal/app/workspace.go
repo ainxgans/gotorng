@@ -396,5 +396,5 @@ func (a *App) removeMember(ctx context.Context, workspaceID, callerID, targetID 
 		workspaceID, targetID); err != nil {
 		return nil, err
 	}
-	return boardIDs, tx.Commit(ctx)
+	return boardIDs, commit(ctx, tx)
 }

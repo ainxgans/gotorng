@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +34,7 @@ type App struct {
 
 	heartbeat atomic.Int64 // nanodetik; diperkecil hanya oleh test
 
-	ipLimit, loginLimit *limiter
+	ipLimit, loginLimit, registerLimit *limiter
 }
 
 func New(db *pgxpool.Pool, static fs.FS, cfg Config) *App {
@@ -41,6 +42,8 @@ func New(db *pgxpool.Pool, static fs.FS, cfg Config) *App {
 		db: db, static: static, cfg: cfg, hub: newHub(),
 		ipLimit:    newLimiter(30, 15*time.Minute),
 		loginLimit: newLimiter(5, 15*time.Minute),
+		// Tidak lebih rendah karena satu kantor bisa berbagi IP.
+		registerLimit: newLimiter(10, 15*time.Minute),
 	}
 	a.heartbeat.Store(int64(25 * time.Second))
 	return a
@@ -82,7 +85,18 @@ func (a *App) Handler() http.Handler {
 	csrf.SetDenyHandler(a.handle(func(http.ResponseWriter, *http.Request) error {
 		return apiError{http.StatusForbidden, "Permintaan lintas origin ditolak"}
 	}))
-	return csrf.Handler(mux)
+	return securityHeaders(csrf.Handler(mux))
+}
+
+// Referrer-Policy menjaga link undangan tidak bocor ke situs lain.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Aset di /assets/ bernama hash sehingga boleh di-cache lama; path lain jatuh ke index.html (SPA).
@@ -129,13 +143,15 @@ func (a *App) handle(fn func(http.ResponseWriter, *http.Request) error) http.Han
 		if err == nil {
 			return
 		}
+		// Pola route, bukan path asli: path undangan memuat token.
+		route := cmp.Or(r.Pattern, r.Method)
 		var ae apiError
 		if !errors.As(err, &ae) {
-			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+			log.Printf("%s: %v", route, err)
 			ae = apiError{http.StatusInternalServerError, "Terjadi kesalahan di server"}
 		}
 		if err := writeJSON(w, ae.Status, map[string]string{"error": ae.Msg}); err != nil {
-			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+			log.Printf("%s: %v", route, err)
 		}
 	})
 }

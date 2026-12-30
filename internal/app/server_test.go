@@ -1,11 +1,15 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -138,6 +142,63 @@ func TestJSONHelpers(t *testing.T) {
 		h.ServeHTTP(w, req)
 		if w.Code != tc.code || strings.TrimSpace(w.Body.String()) != tc.want {
 			t.Errorf("%.20s id=%s: %d %s", tc.body, tc.id, w.Code, w.Body)
+		}
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	ta := newTestApp(t)
+	ani := ta.user("ani")
+	board := ta.board(ani, ta.workspace(ani))
+	h := New(ta.db, fstest.MapFS{"index.html": {Data: []byte("x")}}, Config{}).Handler()
+
+	check := func(name string, header http.Header) {
+		t.Helper()
+		for k, want := range map[string]string{
+			"X-Content-Type-Options": "nosniff",
+			"X-Frame-Options":        "DENY",
+			"Referrer-Policy":        "same-origin",
+		} {
+			if got := header.Get(k); got != want {
+				t.Errorf("%s: %s = %q", name, k, got)
+			}
+		}
+	}
+	for _, path := range []string{"/", "/invite/abc", "/assets/hilang.js", "/api/me", "/api/nope"} {
+		check(path, get(h, path).Header())
+	}
+	cross := serve(h, "POST", "/api/logout", nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") })
+	check("lintas origin", cross.Header())
+
+	res, err := ani.http.Get(ta.url + fmt.Sprintf("/api/boards/%d/events", board))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("SSE: %d", res.StatusCode)
+	}
+	check("SSE", res.Header)
+}
+
+func TestErrorLogHidesInviteToken(t *testing.T) {
+	ta := newTestApp(t)
+	ani := ta.user("ani")
+	if _, err := ta.db.Exec(context.Background(), `ALTER TABLE workspaces RENAME TO hilang`); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	token := newInviteToken()
+	for _, method := range []string{"GET", "POST"} {
+		buf.Reset()
+		w := serve(ta.app.Handler(), method, "/api/invites/"+token, nil, func(r *http.Request) {
+			r.AddCookie(&http.Cookie{Name: "session", Value: ani.token()})
+		})
+		if w.Code != 500 || strings.Contains(buf.String(), token) || !strings.Contains(buf.String(), "/api/invites/{token}") {
+			t.Errorf("%s: %d %q", method, w.Code, buf.String())
 		}
 	}
 }

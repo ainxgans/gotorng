@@ -83,6 +83,9 @@ func run() error {
 		return err
 	}
 	defer db.Close()
+	if err := app.DeleteExpiredSessions(ctx, db); err != nil {
+		log.Printf("gagal menghapus session kedaluwarsa: %v", err)
+	}
 	static, err := fs.Sub(dist, "web/dist")
 	if err != nil {
 		return err
@@ -96,6 +99,7 @@ func run() error {
 		Addr:              cmp.Or(os.Getenv("ADDR"), ":8080"),
 		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 	srv.RegisterOnShutdown(a.Close)
 

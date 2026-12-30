@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -141,6 +142,10 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) error {
 	if u.Name, err = cleanText(in.Name, "Nama", 1, 100); err != nil {
 		return err
 	}
+	// Limiter sendiri supaya daftar tidak menghabiskan jatah login; diperiksa sebelum bcrypt.
+	if !a.registerLimit.allow(a.clientIP(r), time.Now()) {
+		return apiError{http.StatusTooManyRequests, "Terlalu banyak percobaan daftar, coba lagi nanti"}
+	}
 	hash, err := hashPassword(in.Password)
 	if err != nil {
 		return err
@@ -160,20 +165,35 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusCreated, u)
 }
 
+// clientIP mengembalikan kunci limiter: alamat IPv4, atau prefix /64 untuk IPv6.
 func (a *App) clientIP(r *http.Request) string {
 	if a.cfg.TrustProxy {
 		if values := r.Header.Values("X-Forwarded-For"); len(values) > 0 {
 			last := values[len(values)-1]
-			if ip := strings.TrimSpace(last[strings.LastIndex(last, ",")+1:]); ip != "" {
-				return ip
+			if ip, err := netip.ParseAddr(strings.TrimSpace(last[strings.LastIndex(last, ",")+1:])); err == nil {
+				return ipKey(ip)
 			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
 	}
-	return host
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	return ipKey(ip)
+}
+
+// ipKey: satu pelanggan IPv6 biasanya memegang satu /64 penuh. Prefix juga membuang zone.
+func ipKey(ip netip.Addr) string {
+	ip = ip.Unmap()
+	if ip.Is4() {
+		return ip.String()
+	}
+	p, _ := ip.Prefix(64)
+	return p.String()
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) error {
@@ -256,4 +276,10 @@ func ResetPassword(ctx context.Context, db *pgxpool.Pool, email, password string
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// DeleteExpiredSessions membersihkan session kedaluwarsa; dipanggil saat aplikasi mulai.
+func DeleteExpiredSessions(ctx context.Context, db *pgxpool.Pool) error {
+	_, err := db.Exec(ctx, `DELETE FROM sessions WHERE expires_at <= now()`)
+	return err
 }

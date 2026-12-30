@@ -348,3 +348,28 @@ func TestBoardCardSummary(t *testing.T) {
 		t.Errorf("lists = %+v, mau cards %+v", v.Lists, want)
 	}
 }
+
+// Klien yang putus sebelum commit tidak boleh meninggalkan perubahan tanpa sinyal.
+func TestCommitSurvivesDisconnect(t *testing.T) {
+	ta := newTestApp(t)
+	ani := ta.user("ani")
+	board := ta.board(ani, ta.workspace(ani))
+	s := ta.app.hub.subscribe(board, User{ID: ani.ID})
+	defer ta.app.hub.unsubscribe(s)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := ta.app.boardTx(ctx, board, ani.ID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE boards SET name = 'Baru' WHERE id = $1`, board)
+		cancel()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	ta.scan(&name, `SELECT name FROM boards WHERE id = $1`, board)
+	if name != "Baru" || len(s.changed) != 1 {
+		t.Fatalf("nama %q, sinyal %d", name, len(s.changed))
+	}
+}
