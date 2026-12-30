@@ -24,29 +24,35 @@ export function makeRefresher(client: QueryClient, keys: QueryKey[]) {
 }
 
 // Stream dilepas lewat unmount: keluar board, ganti board, logout, 401, atau 404.
+// Tiap key punya putaran sendiri, jadi fetch yang lambat tidak menahan key lain.
+export function makeRefreshers(client: QueryClient, keys: QueryKey[]) {
+  const each = keys.map((key) => makeRefresher(client, [key]))
+  return () => each.forEach((refresh) => refresh())
+}
+
 export function useBoardEvents(boardId: number): { online: OnlineUser[]; connected: boolean | undefined } {
   const client = useQueryClient()
   const [online, setOnline] = useState<OnlineUser[]>([])
   const [connected, setConnected] = useState<boolean>() // undefined: sambungan pertama belum selesai
 
   useEffect(() => {
-    const refresh = makeRefresher(client, [['board', boardId], ['card'], ['workspaces']])
+    const refresh = makeRefreshers(client, [['board', boardId], ['card'], ['workspaces']])
     let source: EventSource
     let retry: number | undefined
     function connect() {
       source = new EventSource(`/api/boards/${boardId}/events`)
       source.onopen = () => {
         setConnected(true)
-        void refresh()
+        refresh()
       }
-      source.addEventListener('changed', () => void refresh())
+      source.addEventListener('changed', () => refresh())
       source.addEventListener('presence', (e) => setOnline(JSON.parse(e.data)))
       source.onerror = () => {
         setConnected(false)
         // CONNECTING disambung ulang oleh browser; CLOSED tidak, dan status HTTP-nya tidak kelihatan.
         if (source.readyState !== EventSource.CLOSED) return
         // Query board yang membedakan: 401 dan 404 melepas layar ini sehingga percobaan ulang batal.
-        void refresh()
+        refresh()
         retry = window.setTimeout(connect, 5000)
       }
     }

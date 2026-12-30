@@ -56,6 +56,7 @@ h1, h2 { text-wrap: balance; letter-spacing: -0.015em; }
 .quiet { background: var(--lane); color: var(--mantine-color-text); }
 :root[data-mantine-color-scheme='light'] .today { color: #8f3a06; }
 .mantine-Avatar-group .mantine-Avatar-root { border-color: var(--paper); }
+button.more { padding: 0; cursor: pointer; }
 
 .login { display: grid; grid-template-columns: minmax(360px, 480px) 1fr; min-height: 100dvh; background: var(--paper); }
 .loginform { padding: 32px clamp(20px, 5vw, 56px); }

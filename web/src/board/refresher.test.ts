@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
-import { makeRefresher } from './useBoardEvents'
+import { makeRefresher, makeRefreshers } from './useBoardEvents'
 
 const tick = () => new Promise((r) => setTimeout(r))
 
@@ -43,5 +43,33 @@ describe('makeRefresher', () => {
     await tick()
     expect(calls).toHaveLength(2)
     unsubscribe()
+  })
+
+  it('fetch card atau workspace yang lambat tidak menunda muat ulang board berikutnya', async () => {
+    const client = new QueryClient()
+    const calls: string[] = []
+    const done: (() => void)[] = []
+    const watch = (key: string, slow: boolean) =>
+      new QueryObserver(client, {
+        queryKey: [key],
+        queryFn: () => {
+          calls.push(key)
+          return slow ? new Promise<number>((r) => done.push(() => r(0))) : Promise.resolve(0)
+        },
+      }).subscribe(() => {})
+    const unsubscribe = [watch('board', false), watch('card', true), watch('workspaces', true)]
+    await tick()
+    done.splice(0).forEach((finish) => finish())
+    await tick()
+    calls.length = 0
+
+    const refresh = makeRefreshers(client, [['board'], ['card'], ['workspaces']])
+    refresh()
+    await tick()
+    refresh()
+    await tick()
+    expect(calls.filter((k) => k === 'board')).toHaveLength(2)
+    expect(calls.filter((k) => k === 'card')).toHaveLength(1)
+    unsubscribe.forEach((u) => u())
   })
 })

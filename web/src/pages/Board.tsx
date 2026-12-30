@@ -12,7 +12,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { api, ApiError, localToday } from '../api'
 import { CardFace, ListColumn, QuickAdd } from '../board/ListColumn'
-import { applyMove, dropCard, listOf, moveCard, movedByOthers, nextId, replay, type Move } from '../board/dnd'
+import { applyMove, dropCard, expiringSet, listOf, moveCard, movedByOthers, nextId, replay, type Move } from '../board/dnd'
 import { Presence } from '../board/Presence'
 import { useBoardEvents } from '../board/useBoardEvents'
 import { Person } from '../Person'
@@ -58,19 +58,16 @@ function BoardSkeleton() {
 function useHighlights(board: Board, view: Board, pending: Move[], dragging: boolean): ReadonlySet<number> {
   const seen = useRef<{ board: Board; view: Board }>(undefined)
   const [lit, setLit] = useState<ReadonlySet<number>>(new Set<number>())
+  const [expiring] = useState(() => expiringSet(2400, setLit))
 
   useEffect(() => {
     if (dragging) return
     const moved = movedByOthers(seen.current, view, pending)
     seen.current = { board, view }
-    if (moved.length) setLit((old) => new Set([...old, ...moved]))
-  }, [board, view, pending, dragging])
+    if (moved.length) expiring.add(moved)
+  }, [board, view, pending, dragging, expiring])
 
-  useEffect(() => {
-    if (!lit.size) return
-    const timer = window.setTimeout(() => setLit(new Set()), 2400)
-    return () => window.clearTimeout(timer)
-  }, [lit])
+  useEffect(() => expiring.clear, [expiring])
 
   return lit
 }

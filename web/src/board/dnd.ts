@@ -90,3 +90,22 @@ export function movedByOthers(before: { board: Board; view: Board } | undefined,
       })
       .map((c) => c.id))
 }
+
+/** Kumpulan id yang tiap anggotanya hilang sendiri setelah `ms` sejak terakhir ditambahkan. */
+export function expiringSet(ms: number, onChange: (ids: Set<number>) => void) {
+  const timers = new Map<number, ReturnType<typeof setTimeout>>()
+  const emit = () => onChange(new Set(timers.keys()))
+  return {
+    add(ids: number[]) {
+      for (const id of ids) {
+        clearTimeout(timers.get(id))
+        timers.set(id, setTimeout(() => { timers.delete(id); emit() }, ms))
+      }
+      emit()
+    },
+    clear() {
+      timers.forEach(clearTimeout)
+      timers.clear()
+    },
+  }
+}
