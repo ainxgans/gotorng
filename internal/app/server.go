@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -159,7 +160,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) error {
 
 // cleanText men-trim s lalu memeriksa panjangnya dalam karakter.
 func cleanText(s, field string, min, max int) (string, error) {
-	s = strings.TrimSpace(s)
+	return checkText(strings.TrimSpace(s), field, min, max)
+}
+
+// cleanBlock untuk Markdown: indentasi baris pertama dipertahankan, hanya baris kosong di awal yang dibuang.
+func cleanBlock(s, field string, min, max int) (string, error) {
+	s = strings.TrimRightFunc(s, unicode.IsSpace)
+	start := len(s) - len(strings.TrimLeftFunc(s, unicode.IsSpace))
+	return checkText(s[strings.LastIndexByte(s[:start], '\n')+1:], field, min, max)
+}
+
+func checkText(s, field string, min, max int) (string, error) {
 	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
 		return "", apiError{http.StatusBadRequest, field + " berisi karakter yang tidak valid"}
 	}

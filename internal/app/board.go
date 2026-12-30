@@ -130,8 +130,14 @@ func (a *App) createBoard(w http.ResponseWriter, r *http.Request, u User) error 
 		return err
 	}
 	b := boardRef{Name: name}
-	if err := a.db.QueryRow(r.Context(), `INSERT INTO boards (workspace_id, name) VALUES ($1, $2) RETURNING id`,
-		ws, name).Scan(&b.ID); err != nil {
+	// FOR SHARE: menunggu pengeluaran anggota yang belum commit.
+	err = a.db.QueryRow(r.Context(), `INSERT INTO boards (workspace_id, name)
+		SELECT workspace_id, $2 FROM workspace_members WHERE workspace_id = $1 AND user_id = $3 FOR SHARE
+		RETURNING id`, ws, name, u.ID).Scan(&b.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound
+	}
+	if err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusCreated, b)

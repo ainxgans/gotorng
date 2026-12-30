@@ -12,6 +12,9 @@ import (
 
 const activityLimit = 50
 
+// errStaleCard membatalkan transaksi update yang memakai version lama.
+var errStaleCard = errors.New("versi card sudah lama")
+
 type Card struct {
 	ID          int64   `json:"id"`
 	BoardID     int64   `json:"boardId"`
@@ -136,7 +139,7 @@ func (a *App) loadCardDetail(ctx context.Context, id, userID int64) (cardDetail,
 	}
 	rows, err := tx.Query(ctx, `SELECT a.id, a.kind, a.data, u.name, a.created_at FROM activities a
 		JOIN users u ON u.id = a.user_id WHERE a.card_id = $1
-		ORDER BY a.created_at DESC, a.id DESC LIMIT $2`, id, activityLimit)
+		ORDER BY a.id DESC LIMIT $2`, id, activityLimit)
 	if err != nil {
 		return d, err
 	}
@@ -166,7 +169,7 @@ func readCardEdit(w http.ResponseWriter, r *http.Request) (cardEdit, error) {
 	if err != nil {
 		return in, err
 	}
-	desc, err := cleanText(*in.Description, "Deskripsi", 0, 20000)
+	desc, err := cleanBlock(*in.Description, "Deskripsi", 0, 20000)
 	if err != nil {
 		return in, err
 	}
@@ -191,15 +194,13 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 	}
 	ctx := r.Context()
 	var c Card
-	stale := false
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
 		var err error
 		if c, err = loadCard(ctx, tx, id); err != nil {
 			return err
 		}
 		if c.Version != *in.Version {
-			stale = true
-			return nil
+			return errStaleCard
 		}
 		assignee, due := in.AssigneeID.Value, in.DueDate.Value
 		if assignee != nil {
@@ -227,10 +228,17 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 				fields = append(fields, f.name)
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE cards SET title = $3, description = $4, assignee_id = $5, due_date = $6,
+		tag, err := tx.Exec(ctx, `UPDATE cards SET title = $3, description = $4, assignee_id = $5, due_date = $6,
 			version = version + 1 WHERE id = $1 AND version = $2`,
-			id, c.Version, *in.Title, *in.Description, assignee, due); err != nil {
+			id, c.Version, *in.Title, *in.Description, assignee, due)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			if c, err = loadCard(ctx, tx, id); err != nil {
+				return err
+			}
+			return errStaleCard
 		}
 		c.Title, c.Description, c.AssigneeID, c.DueDate = *in.Title, *in.Description, assignee, due
 		c.Version++
@@ -239,11 +247,11 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 		}
 		return logActivity(ctx, tx, acc.BoardID, &id, u.ID, "card_updated", map[string]any{"fields": fields})
 	})
+	if errors.Is(err, errStaleCard) {
+		return writeJSON(w, http.StatusConflict, map[string]any{"error": "Card sudah diubah orang lain", "card": c})
+	}
 	if err != nil {
 		return err
-	}
-	if stale {
-		return writeJSON(w, http.StatusConflict, map[string]any{"error": "Card sudah diubah orang lain", "card": c})
 	}
 	return writeJSON(w, http.StatusOK, c)
 }

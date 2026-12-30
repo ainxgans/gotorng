@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -114,6 +115,70 @@ func TestCardCreateAndGet(t *testing.T) {
 	}
 }
 
+// Urutan riwayat mengikuti ID, bukan jam transaksi dimulai.
+func TestActivityOrder(t *testing.T) {
+	cb := newCardBoard(t)
+	card := cb.newCard(cb.ani, cb.a, "1")
+	expect(t, cb.ani, "PATCH", cardPath(card), edit(1, "2"), 200)
+	if _, err := cb.db.Exec(context.Background(), `UPDATE activities SET created_at = now() + interval '1 hour'
+		WHERE kind = 'card_created'`); err != nil {
+		t.Fatal(err)
+	}
+	if acts := cb.getCard(cb.ani, card).Activities; len(acts) != 2 || acts[0].Kind != "card_updated" {
+		t.Errorf("aktivitas = %+v", acts)
+	}
+}
+
+// UPDATE yang tidak mengenai baris apa pun tidak boleh dilaporkan berhasil.
+func TestEditNotSaved(t *testing.T) {
+	cb := newCardBoard(t)
+	card := cb.newCard(cb.ani, cb.a, "awal")
+	if _, err := cb.db.Exec(context.Background(), `CREATE FUNCTION skip() RETURNS trigger LANGUAGE plpgsql
+		AS 'BEGIN RETURN NULL; END';
+		CREATE TRIGGER skip BEFORE UPDATE ON cards FOR EACH ROW EXECUTE FUNCTION skip()`); err != nil {
+		t.Fatal(err)
+	}
+	got := getJSON(t, cb.ani, "PATCH", cardPath(card), edit(1, "baru"), 409)
+	if !strings.Contains(got, `"title":"awal"`) || !strings.Contains(got, `"version":1`) {
+		t.Errorf("409 = %s", got)
+	}
+	if n := len(cb.getCard(cb.ani, card).Activities); n != 1 {
+		t.Errorf("aktivitas = %d, mau 1", n)
+	}
+}
+
+// Pembuat lolos pemeriksaan akses, lalu dikeluarkan sebelum board tersimpan.
+func TestCreateBoardRemovedMember(t *testing.T) {
+	cb := newCardBoard(t)
+	budi := cb.user("budi")
+	cb.workspaceJoin(cb.ws, budi)
+	cb.whileBoardLocked(cb.board, func() {
+		expect(t, budi, "POST", wsPath(cb.ws)+"/boards", map[string]string{"name": "X"}, 404)
+	}, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, cb.ws, budi.ID)
+	var n int
+	cb.scan(&n, `SELECT count(*) FROM boards`)
+	if n != 1 {
+		t.Errorf("board = %d, mau 1", n)
+	}
+}
+
+func TestDescriptionIndent(t *testing.T) {
+	cb := newCardBoard(t)
+	card := cb.newCard(cb.ani, cb.a, "1")
+	body := edit(1, "  judul  ")
+	body["description"] = " \n\r\n\t\n    kode\n  lanjut \n\n "
+	expect(t, cb.ani, "PATCH", cardPath(card), body, 200)
+	if got := cb.getCard(cb.ani, card).Card; got.Description != "    kode\n  lanjut" || got.Title != "judul" {
+		t.Errorf("title %q, description %q", got.Title, got.Description)
+	}
+	body = edit(2, "x")
+	body["description"] = " \n\t "
+	expect(t, cb.ani, "PATCH", cardPath(card), body, 200)
+	if got := cb.getCard(cb.ani, card).Card.Description; got != "" {
+		t.Errorf("description = %q", got)
+	}
+}
+
 func TestMoveCard(t *testing.T) {
 	cb := newCardBoard(t)
 	one, two, three := cb.newCard(cb.ani, cb.a, "1"), cb.newCard(cb.ani, cb.a, "2"), cb.newCard(cb.ani, cb.a, "3")
@@ -127,6 +192,11 @@ func TestMoveCard(t *testing.T) {
 	}
 	cb.move(cb.ani, two, cb.b, four, 204)
 	check("antar-list sebelum acuan", "1,3", "2,4")
+	var positions string
+	cb.scan(&positions, `SELECT string_agg(list_id || ':' || title || '=' || position, ' ' ORDER BY list_id, position) FROM cards`)
+	if want := fmt.Sprintf("%[1]d:1=0 %[1]d:3=1 %[2]d:2=0 %[2]d:4=1", cb.a, cb.b); positions != want {
+		t.Errorf("posisi = %q, mau %q", positions, want)
+	}
 	cb.move(cb.ani, one, cb.a, nil, 204)
 	check("ke bawah", "3,1", "2,4")
 	cb.move(cb.ani, three, cb.b, one, 204)
