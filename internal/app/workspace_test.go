@@ -420,7 +420,7 @@ func TestOverdueCount(t *testing.T) {
 	if _, err := ta.db.Exec(context.Background(), `UPDATE lists SET position = 7 WHERE id = $1`, todo); err != nil {
 		t.Fatal(err)
 	}
-	check("?today=2026-03-10", 1, 1)
+	check("?today=2026-03-12", 1, 1)
 	if _, err := ta.db.Exec(context.Background(), `UPDATE lists SET position = 9 WHERE id = $1`, done); err != nil {
 		t.Fatal(err)
 	}
