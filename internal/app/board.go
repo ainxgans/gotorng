@@ -79,6 +79,7 @@ func (a *App) pathAccess(r *http.Request, u User, check accessFunc) (int64, acce
 }
 
 // boardTx menjalankan fn sambil mengunci baris board; semua tulisan di dalam board lewat sini.
+// Sinyal "changed" hanya dikirim setelah commit berhasil.
 // Keanggotaan diperiksa lagi setelah lock, karena user bisa dikeluarkan selagi menunggu.
 func (a *App) boardTx(ctx context.Context, boardID, userID int64, fn func(pgx.Tx) error) error {
 	tx, err := a.db.Begin(ctx)
@@ -100,7 +101,11 @@ func (a *App) boardTx(ctx context.Context, boardID, userID int64, fn func(pgx.Tx
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	a.hub.changed(boardID)
+	return nil
 }
 
 func logActivity(ctx context.Context, tx pgx.Tx, boardID int64, cardID *int64, userID int64, kind string, data map[string]any) error {

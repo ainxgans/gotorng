@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
@@ -224,15 +225,24 @@ func (a *App) acceptInvite(w http.ResponseWriter, r *http.Request, u User) error
 		return err
 	}
 	var id int64
+	var added bool
 	err = a.db.QueryRow(r.Context(), `WITH ws AS (SELECT id FROM workspaces WHERE invite_token = $1 FOR SHARE),
 		joined AS (INSERT INTO workspace_members (workspace_id, user_id, role)
-			SELECT id, $2::bigint, $3::text FROM ws ON CONFLICT DO NOTHING)
-		SELECT id FROM ws`, token, u.ID, roleMember).Scan(&id)
+			SELECT id, $2::bigint, $3::text FROM ws ON CONFLICT DO NOTHING RETURNING 1)
+		SELECT id, EXISTS (SELECT 1 FROM joined) FROM ws`, token, u.ID, roleMember).Scan(&id, &added)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if added {
+		// Sudah tersimpan: gagal memberi sinyal tidak boleh menggagalkan request.
+		boards, err := a.boardIDs(context.WithoutCancel(r.Context()), id)
+		if err != nil {
+			log.Printf("sinyal workspace %d: %v", id, err)
+		}
+		a.changedAll(boards)
 	}
 	return writeJSON(w, http.StatusOK, map[string]int64{"workspaceId": id})
 }
@@ -244,14 +254,23 @@ func (a *App) deleteMember(w http.ResponseWriter, r *http.Request, u User) error
 	}
 	// userId yang tidak valid menjadi 0: tetap melewati urutan pemeriksaan di removeMember.
 	target, _ := pathID(r, "userId")
-	if _, err := a.removeMember(r.Context(), id, u.ID, target); err != nil {
+	locked, err := a.removeMember(r.Context(), id, u.ID, target)
+	if err != nil {
 		return err
 	}
+	// Dibaca ulang setelah commit: board yang baru dibuat tidak ada di daftar yang dikunci.
+	boards, err := a.boardIDs(context.WithoutCancel(r.Context()), id)
+	if err != nil {
+		log.Printf("sinyal workspace %d: %v", id, err)
+		boards = locked
+	}
+	a.hub.kick(target, boards)
+	a.changedAll(boards)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
-// removeMember mengembalikan ID board yang dikunci, untuk memutus koneksi realtime anggota itu.
+// removeMember mengembalikan ID board yang dikunci, cadangan untuk sinyal realtime.
 // Urutan lock: board, lalu workspace_members, baru cards.
 func (a *App) removeMember(ctx context.Context, workspaceID, callerID, targetID int64) ([]int64, error) {
 	tx, err := a.db.Begin(ctx)

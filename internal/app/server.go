@@ -28,13 +28,14 @@ type App struct {
 	db     *pgxpool.Pool
 	static fs.FS
 	cfg    Config
+	hub    *hub
 
 	ipLimit, loginLimit *limiter
 }
 
 func New(db *pgxpool.Pool, static fs.FS, cfg Config) *App {
 	return &App{
-		db: db, static: static, cfg: cfg,
+		db: db, static: static, cfg: cfg, hub: newHub(),
 		ipLimit:    newLimiter(30, 15*time.Minute),
 		loginLimit: newLimiter(5, 15*time.Minute),
 	}
@@ -58,6 +59,7 @@ func (a *App) Handler() http.Handler {
 	mux.Handle("GET /api/boards/{id}", a.authed(a.getBoard))
 	mux.Handle("PATCH /api/boards/{id}", a.authed(a.renameBoard))
 	mux.Handle("DELETE /api/boards/{id}", a.authed(a.deleteBoard))
+	mux.Handle("GET /api/boards/{id}/events", a.authed(a.boardEvents))
 	mux.Handle("POST /api/boards/{id}/lists", a.authed(a.createList))
 	mux.Handle("PATCH /api/lists/{id}", a.authed(a.renameList))
 	mux.Handle("POST /api/lists/{id}/move", a.authed(a.moveList))

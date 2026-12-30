@@ -97,6 +97,7 @@ func run() error {
 		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	srv.RegisterOnShutdown(a.Close)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()

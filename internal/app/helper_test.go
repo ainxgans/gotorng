@@ -74,6 +74,7 @@ func newTestApp(t *testing.T) *testApp {
 	a := New(db, fstest.MapFS{}, Config{})
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
+	t.Cleanup(a.Close)
 	return &testApp{t: t, db: db, app: a, url: srv.URL}
 }
 
