@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -225,7 +226,7 @@ func (a *App) loadBoard(ctx context.Context, id, userID int64) (boardView, error
 			c.priority, to_char(c.start_date, 'YYYY-MM-DD'), to_char(c.due_date, 'YYYY-MM-DD'), c.cover_id,
 			(SELECT count(*) FROM comments WHERE card_id = c.id), (SELECT count(*) FROM attachments WHERE card_id = c.id),
 			ck.done, ck.total, coalesce(c.description <> '', false)
-		FROM lists l LEFT JOIN cards c ON c.list_id = l.id
+		FROM lists l LEFT JOIN cards c ON c.list_id = l.id AND c.archived_at IS NULL
 		CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE done) AS done, count(*) AS total
 			FROM checklist_items WHERE card_id = c.id) ck
 		WHERE l.board_id = $1 ORDER BY l.position, l.id, c.position, c.id`, id)
@@ -387,17 +388,20 @@ func (a *App) deleteList(w http.ResponseWriter, r *http.Request, u User) error {
 	}
 	ctx := r.Context()
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
-		var hasCards bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cards WHERE list_id = l.id) FROM lists l WHERE l.id = $1`,
-			id).Scan(&hasCards)
+		var active, archived int
+		err := tx.QueryRow(ctx, `SELECT count(c.id) FILTER (WHERE c.archived_at IS NULL), count(c.archived_at)
+			FROM lists l LEFT JOIN cards c ON c.list_id = l.id WHERE l.id = $1 GROUP BY l.id`, id).Scan(&active, &archived)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if hasCards {
+		if active > 0 {
 			return apiError{http.StatusConflict, "Kosongkan list ini dulu sebelum menghapusnya"}
+		}
+		if archived > 0 {
+			return apiError{http.StatusConflict, fmt.Sprintf("List ini masih punya %d card di arsip. Pindahkan atau hapus dulu", archived)}
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM lists WHERE id = $1`, id)
 		return err

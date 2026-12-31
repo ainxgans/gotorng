@@ -81,7 +81,7 @@ func TestCardCreateAndGet(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &c); err != nil {
 		t.Fatal(err)
 	}
-	card := fmt.Sprintf(`{"id":%d,"boardId":%d,"listId":%d,"title":"Satu","description":"","priority":null,"startDate":null,"dueDate":null,"coverId":null,"version":1}`,
+	card := fmt.Sprintf(`{"id":%d,"boardId":%d,"listId":%d,"title":"Satu","description":"","priority":null,"startDate":null,"dueDate":null,"coverId":null,"archived":false,"version":1}`,
 		c.ID, cb.board, cb.a)
 	if got != card {
 		t.Errorf("buat = %s, mau %s", got, card)
@@ -310,7 +310,7 @@ func TestStaleEdit(t *testing.T) {
 	first := map[string]any{"version": 1, "title": " pertama ", "description": "isi",
 		"priority": 3, "startDate": "2027-01-05", "dueDate": "2027-01-05"}
 	got := getJSON(t, cb.ani, "PATCH", cardPath(card), first, 200)
-	saved := fmt.Sprintf(`{"id":%d,"boardId":%d,"listId":%d,"title":"pertama","description":"isi","priority":3,"startDate":"2027-01-05","dueDate":"2027-01-05","coverId":null,"version":2}`,
+	saved := fmt.Sprintf(`{"id":%d,"boardId":%d,"listId":%d,"title":"pertama","description":"isi","priority":3,"startDate":"2027-01-05","dueDate":"2027-01-05","coverId":null,"archived":false,"version":2}`,
 		card, cb.board, cb.a)
 	if got != saved {
 		t.Errorf("edit = %s, mau %s", got, saved)

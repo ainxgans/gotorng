@@ -183,7 +183,7 @@ func (a *App) loadWorkspaces(ctx context.Context, userID int64, today string) ([
 			JOIN lists l ON l.board_id = b.id
 			WHERE m.user_id = $1
 			WINDOW w AS (PARTITION BY l.board_id)) l
-		LEFT JOIN cards c ON c.list_id = l.id
+		LEFT JOIN cards c ON c.list_id = l.id AND c.archived_at IS NULL
 		GROUP BY l.board_id, l.id, l.name, l.position
 		ORDER BY l.position, l.id`, userID, today)
 	if err != nil {

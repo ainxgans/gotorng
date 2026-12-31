@@ -27,8 +27,8 @@ func TestMigrateTwice(t *testing.T) {
 	if err := ta.db.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Fatalf("schema_migrations: %d baris, mau 2", n)
+	if n != 3 {
+		t.Fatalf("schema_migrations: %d baris, mau 3", n)
 	}
 }
 

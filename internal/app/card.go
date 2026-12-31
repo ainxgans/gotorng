@@ -25,6 +25,7 @@ type Card struct {
 	StartDate   *string `json:"startDate"`
 	DueDate     *string `json:"dueDate"`
 	CoverID     *int64  `json:"coverId"`
+	Archived    bool    `json:"archived"`
 	Version     int     `json:"version"`
 }
 
@@ -64,8 +65,8 @@ func samePtr[T comparable](a, b *T) bool {
 func loadCard(ctx context.Context, q querier, id int64) (Card, error) {
 	var c Card
 	err := q.QueryRow(ctx, `SELECT c.id, l.board_id, c.list_id, c.title, c.description, c.priority,
-		to_char(c.start_date, 'YYYY-MM-DD'), to_char(c.due_date, 'YYYY-MM-DD'), c.cover_id, c.version FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, id).
-		Scan(&c.ID, &c.BoardID, &c.ListID, &c.Title, &c.Description, &c.Priority, &c.StartDate, &c.DueDate, &c.CoverID, &c.Version)
+		to_char(c.start_date, 'YYYY-MM-DD'), to_char(c.due_date, 'YYYY-MM-DD'), c.cover_id, c.archived_at IS NOT NULL, c.version FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, id).
+		Scan(&c.ID, &c.BoardID, &c.ListID, &c.Title, &c.Description, &c.Priority, &c.StartDate, &c.DueDate, &c.CoverID, &c.Archived, &c.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, errNotFound
 	}
