@@ -6,13 +6,16 @@ import {
   type Announcements, type CollisionDetection, type DragEndEvent, type DragOverEvent, type KeyboardCoordinateGetter, type UniqueIdentifier,
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, horizontalListSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
-import { IconAlertTriangle, IconDots, IconPencil, IconPlus, IconTrash, IconUserOff, IconUserPlus } from '@tabler/icons-react'
+import { IconAlertTriangle, IconArchive, IconDots, IconPencil, IconPlus, IconTrash, IconUserOff, IconUserPlus } from '@tabler/icons-react'
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { api, ApiError, localToday } from '../api'
+import { Archive } from '../board/Archive'
+import { Filters } from '../board/Filters'
 import { CardFace, ListColumn, QuickAdd } from '../board/ListColumn'
 import { applyMove, dropCard, expiringSet, listOf, moveCard, movedByOthers, nextId, replay, type Move } from '../board/dnd'
+import { matches, nothing } from '../board/props'
 import { Presence } from '../board/Presence'
 import { useBoardEvents } from '../board/useBoardEvents'
 import { lazyPage } from '../lazyPage'
@@ -232,6 +235,11 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
   // Orang yang sudah dikeluarkan tidak punya tombol lagi, jadi saringannya diabaikan.
   const who = picked === 0 || board.members.some((m) => m.id === picked) ? picked : null
   const [late, setLate] = useState(false)
+  const [filter, setFilter] = useState(nothing)
+  // Label yang sudah dihapus tidak boleh terus menyaring tanpa terlihat.
+  const applied = { ...filter, labels: filter.labels.filter((id) => board.labels.some((l) => l.id === id)) }
+  const [archive, setArchive] = useState(false)
+  const [archiving, setArchiving] = useState<BoardList>()
   const [renaming, setRenaming] = useState<Renaming>()
   const [deleting, setDeleting] = useState(false)
   const [addingList, setAddingList] = useState(false)
@@ -244,6 +252,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
   const doneId = lists.length > 1 ? lists[lists.length - 1].id : null
   const visible = (card: BoardCard, listId: number) =>
     (who === null || (who === 0 ? card.assigneeIds.length === 0 : card.assigneeIds.includes(who))) &&
+    matches(card, applied) &&
     (!late || (listId !== doneId && card.dueDate !== null && card.dueDate < today))
   const names = new Map(board.members.map((m) => [m.id, m.name]))
   const labels = new Map(board.labels.map((l) => [l.id, l]))
@@ -265,8 +274,9 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
       id: card.id, title: card.title, assigneeIds: [], labelIds: [], priority: null, startDate: null, dueDate: null, coverId: null,
       commentCount: 0, attachmentCount: 0, checkDone: 0, checkTotal: 0, hasDescription: false,
     }
-    // Card baru belum dipegang dan tanpa deadline; jangan sampai langsung tersembunyi.
-    if (late || (who !== null && who !== 0)) {
+    // Card baru belum punya isian apa pun; jangan sampai langsung tersembunyi.
+    if (late || (who !== null && who !== 0) || !matches(added, applied)) {
+      setFilter(nothing)
       setLate(false)
       setWho(null)
     }
@@ -288,6 +298,12 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
     onError: (e) => {
       notifications.show({ color: 'red', title: 'List tidak terhapus', message: e.message, closeButtonProps: { 'aria-label': 'Tutup' } })
     },
+    onSettled: refresh,
+  })
+
+  const archiveList = useMutation({
+    mutationFn: (listId: number) => api<void>(`/api/lists/${listId}/archive`, { method: 'POST' }),
+    onSuccess: () => setArchiving(undefined),
     onSettled: refresh,
   })
 
@@ -353,6 +369,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Item leftSection={<IconPencil size={15} />} onClick={() => setRenaming({ kind: 'board' })}>Ganti nama board</Menu.Item>
+                  <Menu.Item leftSection={<IconArchive size={15} />} onClick={() => setArchive(true)}>Arsip</Menu.Item>
                   {board.role === 'owner' && (
                     <Menu.Item color="red" leftSection={<IconTrash size={15} />} onClick={() => { removeBoard.reset(); setDeleting(true) }}>Hapus board</Menu.Item>
                   )}
@@ -384,6 +401,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
               <Button size="xs" color="red.9" variant={late ? 'filled' : 'default'} leftSection={<IconAlertTriangle size={14} />} aria-pressed={late} onClick={() => setLate(!late)}>
                 Terlambat
               </Button>
+              <Filters labels={board.labels} picked={applied} onChange={setFilter} />
             </Group>
             <Group gap="sm" w={{ base: '100%', sm: 300 }} wrap="nowrap">
               <Progress.Root size={8} flex={1} aria-hidden="true">
@@ -440,6 +458,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
                     onOpen={card.show}
                     onAdd={(title) => addCard(l.id, title)}
                     onRename={() => setRenaming({ kind: 'list', list: l })}
+                    onArchive={() => { archiveList.reset(); setArchiving(l) }}
                     onDelete={() => removeList.mutate(l.id)}
                   />
                 ))}
@@ -512,6 +531,15 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
             onDone={() => setRenaming(undefined)}
           />
         )}
+      </Modal>
+      <Archive boardId={board.id} opened={archive} onClose={() => setArchive(false)} />
+      <Modal opened={!!archiving} onClose={() => setArchiving(undefined)} title={<Text fw={700}>Arsipkan semua card di {archiving?.name}?</Text>}>
+        <Text size="sm">Semua card di list ini, termasuk yang sedang tersaring, pindah ke arsip. Kamu bisa mengembalikannya kapan saja dari menu board.</Text>
+        <Box mt="sm"><ErrorText error={archiveList.error} /></Box>
+        <Group justify="flex-end" mt="lg" gap="sm">
+          <Button variant="default" data-autofocus onClick={() => setArchiving(undefined)}>Batal</Button>
+          <BusyButton busy={archiveList.isPending} onClick={() => archiveList.mutate(archiving!.id)}>Arsipkan</BusyButton>
+        </Group>
       </Modal>
       <Modal opened={deleting} onClose={() => setDeleting(false)} title={<Text fw={700}>Hapus board {board.name}?</Text>}>
         <Text size="sm">Semua list, card, komentar, dan file di board ini ikut terhapus dan tidak bisa dikembalikan.</Text>

@@ -4,7 +4,7 @@ import { Alert, Button, CloseButton, Grid, Group, Modal, MultiSelect, Paper, Sel
 import { DatePickerInput } from '@mantine/dates'
 import { useDebouncedValue } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconArrowRight, IconCalendarEvent, IconFlag, IconHistory, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTag, IconTrash, IconUser } from '@tabler/icons-react'
+import { IconArchive, IconArchiveOff, IconArrowRight, IconCalendarEvent, IconFlag, IconHistory, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTag, IconTrash, IconUser } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useBlocker } from 'react-router'
@@ -77,7 +77,7 @@ const dateText = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long
 const datePicker = {
   placeholder: 'Belum ada',
   locale: 'id',
-  valueFormat: 'D MMMM YYYY',
+  valueFormat: 'D MMM YYYY',
   clearable: true,
   leftSection: <IconCalendarEvent size={16} />,
   ariaLabels: {
@@ -89,7 +89,7 @@ const datePicker = {
 const kindIcons: Record<string, typeof IconPlus> = {
   card_created: IconPlus, card_moved: IconArrowRight, comment_added: IconMessageCircle, card_updated: IconPencil,
   assignee_added: IconUser, assignee_removed: IconUser, label_added: IconTag, label_removed: IconTag,
-  check_done: IconListCheck, file_added: IconPaperclip, file_removed: IconPaperclip,
+  card_archived: IconArchive, card_restored: IconArchiveOff, check_done: IconListCheck, file_added: IconPaperclip, file_removed: IconPaperclip,
 }
 
 function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested }: Omit<Props, 'cardId'> & {
@@ -113,7 +113,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   const dueInput = useRef<HTMLButtonElement>(null)
   const acting = useRef(0)
   const [uploading, setUploading] = useState(0)
-  const [inserting, setInserting] = useState<{ description?: boolean; comment?: boolean }>({})
+  const [inserting, setInserting] = useState<{ description?: boolean; comment?: boolean; edit?: boolean }>({})
   const [confirming, setConfirming] = useState(false)
 
   const latest = () => client.getQueryData<CardDetail>(queryKey)?.card ?? card
@@ -134,7 +134,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   }
 
   const reload = () => {
-    for (const key of [queryKey, ['board', board.id], ['workspaces']]) void client.invalidateQueries({ queryKey: key })
+    for (const key of [queryKey, ['board', board.id], ['archive', board.id], ['workspaces']]) void client.invalidateQueries({ queryKey: key })
   }
 
   function warn(title: string, e: unknown) {
@@ -252,6 +252,25 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     })
   }
 
+  function saveEdit() {
+    const { edit, pending } = live.current
+    if (!edit || pending.edit || inserting.edit || !edit.value.trim()) return
+    if (edit.value === edit.base) return update(() => ({ edit: null }))
+    enqueue('edit', async () => {
+      try {
+        const saved = await api<CardComment>(`/api/comments/${edit.id}`, { method: 'PATCH', body: { body: edit.value } })
+        await refresh((old) => ({ ...old, comments: old.comments.map((c) => (c.id === saved.id ? saved : c)) }))
+        update((s) => ({ edit: null, errors: { ...s.errors, edit: undefined } }))
+      } catch (e) {
+        // 404 di sini berarti komentarnya yang hilang, belum tentu card-nya.
+        failed('edit', e instanceof ApiError && e.status === 404 ? new Error('Komentar ini sudah dihapus. Salin tulisanmu kalau masih perlu.') : e)
+      }
+    })
+  }
+
+  const setArchived = (on: boolean) =>
+    act(on ? 'PUT' : 'DELETE', `/api/cards/${card.id}/archive`, undefined, (old) => ({ ...old, card: { ...old.card, archived: on } }))
+
   const deleteComment = useMutation({
     mutationFn: (id: number) => api<void>(`/api/comments/${id}`, { method: 'DELETE' }),
     onSuccess: (_, id) => refresh((old) => ({ ...old, comments: old.comments.filter((c) => c.id !== id) })),
@@ -359,7 +378,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     )
   }
 
-  const fieldError = (field: Field | 'comment') =>
+  const fieldError = (field: Field | 'comment' | 'edit') =>
     state.errors[field] && <Alert color="red" role="alert">{state.errors[field]}</Alert>
 
   const description = card.description
@@ -370,6 +389,14 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     <>
       {error}
       {deleted && <Alert color="red" role="alert" mb="md">Card ini sudah dihapus. Salin tulisanmu kalau masih perlu.</Alert>}
+      {card.archived && !deleted && (
+        <Alert color="gray" icon={<IconArchive />} mb="md">
+          <Group justify="space-between" gap="sm">
+            <Text size="sm">Card ini ada di arsip dan tidak tampil di board.</Text>
+            <Button size="xs" variant="default" onClick={() => void setArchived(false)}>Kembalikan ke board</Button>
+          </Group>
+        </Alert>
+      )}
       <Group wrap="nowrap" align="flex-start" mb="lg">
         <Textarea
           variant="unstyled"
@@ -481,9 +508,13 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                       <Group gap={8} justify="space-between" wrap="nowrap" align="flex-start">
                         <Group gap={8}>
                           <Text size="sm" fw={600}>{c.userName}</Text>
-                          <Text size="xs" c="dimmed">{formatWhen(c.createdAt)}</Text>
+                          <Text size="xs" c="dimmed">{formatWhen(c.createdAt)}{c.edited && ', diedit'}</Text>
                         </Group>
-                        {!deleted && (c.userId === me.id || board.role === 'owner') && (
+                        <Group gap={6} wrap="nowrap">
+                        {!deleted && c.userId === me.id && !state.edit && (
+                          <Button size="xs" variant="default" aria-label={`Ubah komentar ${formatWhen(c.createdAt)}`} onClick={() => update((s) => ({ edit: { id: c.id, base: c.body, value: c.body }, errors: { ...s.errors, edit: undefined } }))}>Ubah</Button>
+                        )}
+                        {!deleted && state.edit?.id !== c.id && (c.userId === me.id || board.role === 'owner') && (
                           <ConfirmButton
                             label="Hapus"
                             ariaLabel={`Hapus komentar ${c.userName}`}
@@ -496,8 +527,27 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                             Komentar yang dihapus tidak bisa dikembalikan.
                           </ConfirmButton>
                         )}
+                        </Group>
                       </Group>
-                      <Rendered>{keepLines(c.body)}</Rendered>
+                      {state.edit?.id === c.id ? (
+                        <Stack gap="xs" mt="xs">
+                          <Editor
+                            autoFocus
+                            label="Ubah komentar"
+                            maxLength={10000}
+                            readOnly={deleted || !!state.pending.edit}
+                            value={state.edit.value}
+                            onChange={(value) => update((s) => ({ edit: s.edit && { ...s.edit, value } }))}
+                            onUpload={upload}
+                            onUploading={(edit) => setInserting((old) => ({ ...old, edit }))}
+                          />
+                          {fieldError('edit')}
+                          <Group gap="xs">
+                            <BusyButton size="xs" busy={!!state.pending.edit || !!inserting.edit} onClick={saveEdit}>Simpan</BusyButton>
+                            <Button size="xs" variant="default" onClick={() => { update(() => ({ edit: null })); commentButton.current?.focus() }}>Batal</Button>
+                          </Group>
+                        </Stack>
+                      ) : <Rendered>{keepLines(c.body)}</Rendered>}
                     </Paper>
                   </Group>
                 ))}
@@ -618,6 +668,9 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               />
               {conflict('dueDate', dateOf(card.dueDate))}
               {fieldError('dueDate')}
+              {!card.archived && (
+                <Button variant="default" className="wide" leftSection={<IconArchive size={15} />} onClick={async () => { await setArchived(true); onClose() }}>Arsipkan</Button>
+              )}
               <Button variant="light" color="red" className="danger" leftSection={<IconTrash size={15} />} onClick={() => { remove.reset(); setConfirming(true) }}>
                 Hapus card
               </Button>

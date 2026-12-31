@@ -108,6 +108,7 @@ export interface Card {
   startDate: string | null
   dueDate: string | null
   coverId: number | null
+  archived: boolean
   version: number
 }
 
@@ -117,6 +118,7 @@ export interface CardComment {
   userName: string
   body: string
   createdAt: string
+  edited: boolean
 }
 
 export interface Activity {
@@ -125,6 +127,35 @@ export interface Activity {
   data: { title?: string; fields?: string[]; from?: string; to?: string; name?: string } | null
   userName: string
   createdAt: string
+}
+
+export interface ArchivedCard {
+  id: number
+  title: string
+  listName: string
+  archivedAt: string
+}
+
+export interface MyCard {
+  id: number
+  title: string
+  priority: number | null
+  startDate: string | null
+  dueDate: string | null
+  listName: string
+  boardId: number
+  boardName: string
+  workspaceName: string
+}
+
+export interface FoundCard {
+  id: number
+  title: string
+  snippet: string
+  archived: boolean
+  listName: string
+  boardId: number
+  boardName: string
 }
 
 export interface CardDetail {

@@ -1,4 +1,4 @@
-import type { Label } from '../types'
+import type { BoardCard, Label } from '../types'
 
 export const priorities = [
   { value: 1, label: 'Rendah', color: 'gray' },
@@ -26,3 +26,11 @@ export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   return bytes < 1024 * 1024 ? `${number.format(bytes / 1024)} KB` : `${number.format(bytes / 1024 / 1024)} MB`
 }
+
+export type Picked = { labels: number[]; priorities: number[] }
+export const nothing: Picked = { labels: [], priorities: [] }
+
+/** Salah satu label dan salah satu prioritas yang dipilih; kelompok yang kosong tidak menyaring. */
+export const matches = (card: Pick<BoardCard, 'labelIds' | 'priority'>, picked: Picked) =>
+  (picked.labels.length === 0 || card.labelIds.some((id) => picked.labels.includes(id))) &&
+  (picked.priorities.length === 0 || (card.priority !== null && picked.priorities.includes(card.priority)))

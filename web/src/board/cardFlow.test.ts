@@ -7,7 +7,7 @@ import {
 } from './cardFlow'
 
 const card = (over: Partial<Card> = {}): Card => ({
-  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', priority: null, startDate: null, dueDate: null, coverId: null, version: 1, ...over,
+  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', priority: null, startDate: null, dueDate: null, coverId: null, archived: false, version: 1, ...over,
 })
 const renamed = card({ title: 'punya B', version: 2 })
 const state = (over: Partial<FlowState> = {}): FlowState => ({ ...emptyState, ...over })
@@ -43,6 +43,16 @@ describe('commitTitle (blur)', () => {
 
   it('tidak mengirim apa pun selama konflik', () => {
     expect(commitTitle(apply(titled('Baru'), { conflicts: ['title'] })).send).toBe(false)
+  })
+})
+
+describe('mengubah komentar', () => {
+  it('hanya ketikan yang berbeda yang menahan penutupan', () => {
+    expect(closeStep(state({ edit: { id: 1, base: 'a', value: 'a' } }))).toBe('proceed')
+    const typing = state({ edit: { id: 1, base: 'a', value: 'b' } })
+    expect(holdsText(typing)).toBe(true)
+    expect(closeStep(typing)).toBe('ask')
+    expect(closeStep(apply(typing, onFailure(typing, 'edit', 'putus')))).toBe('stay')
   })
 })
 

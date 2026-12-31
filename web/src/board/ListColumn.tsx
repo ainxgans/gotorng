@@ -1,7 +1,7 @@
 import { ActionIcon, Avatar, Badge, Box, Group, Menu, Paper, Stack, Text, TextInput, Title, Tooltip, VisuallyHidden } from '@mantine/core'
 import { useReducedMotion } from '@mantine/hooks'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { IconAlignLeft, IconCalendarEvent, IconDots, IconFlag, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTrash, IconUserPlus } from '@tabler/icons-react'
+import { IconAlignLeft, IconArchive, IconCalendarEvent, IconDots, IconFlag, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTrash, IconUserPlus } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Person } from '../Person'
@@ -118,7 +118,7 @@ export function QuickAdd({ label, placeholder, maxLength, onAdd, onClose }: {
   )
 }
 
-export function ListColumn({ list, cards, color, done, today, names, labels, dragging, holding, highlighted, onOpen, onAdd, onRename, onDelete }: {
+export function ListColumn({ list, cards, color, done, today, names, labels, dragging, holding, highlighted, onOpen, onAdd, onRename, onArchive, onDelete }: {
   list: BoardList
   cards: BoardCard[] // yang lolos saringan
   color: string
@@ -132,6 +132,7 @@ export function ListColumn({ list, cards, color, done, today, names, labels, dra
   onOpen: (cardId: number) => void
   onAdd: (title: string) => Promise<unknown>
   onRename: () => void
+  onArchive: () => void
   onDelete: () => void
 }) {
   const reduce = useReducedMotion()
@@ -163,7 +164,10 @@ export function ListColumn({ list, cards, color, done, today, names, labels, dra
             {list.cards.length === 0 ? (
               <Menu.Item color="red" leftSection={<IconTrash size={15} />} onClick={onDelete}>Hapus list</Menu.Item>
             ) : (
-              <Menu.Label>Kosongkan list untuk menghapusnya</Menu.Label>
+              <>
+                <Menu.Item leftSection={<IconArchive size={15} />} onClick={onArchive}>Arsipkan semua card</Menu.Item>
+                <Menu.Label>Kosongkan list untuk menghapusnya</Menu.Label>
+              </>
             )}
           </Menu.Dropdown>
         </Menu>

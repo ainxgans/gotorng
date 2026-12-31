@@ -1,13 +1,15 @@
 import { ActionIcon, AppShell, Badge, Box, Burger, Group, Menu, NavLink, SegmentedControl, Skeleton, Stack, Text, Tooltip, UnstyledButton, VisuallyHidden, useMantineColorScheme, type MantineColorScheme } from '@mantine/core'
-import { useDisclosure, useMediaQuery } from '@mantine/hooks'
+import { useDisclosure, useHotkeys, useMediaQuery } from '@mantine/hooks'
 import { Notifications } from '@mantine/notifications'
 import '@mantine/notifications/styles.css'
-import { IconHome, IconLayoutKanban, IconLogout, IconSelector, IconSettings } from '@tabler/icons-react'
-import { Suspense, useEffect, useRef, type RefObject } from 'react'
+import { IconChecklist, IconHome, IconLayoutKanban, IconLogout, IconSearch, IconSelector, IconSettings, IconUser } from '@tabler/icons-react'
+import { Suspense, useEffect, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, Outlet, useLocation } from 'react-router'
+import { Account } from './Account'
 import { useLogout, useMe, useWorkspaces } from './api'
 import { Person } from './Person'
+import { Search } from './Search'
 import { membersLabel } from './theme'
 import { Logo, PageSkeleton, RouteBoundary } from './ui'
 
@@ -19,6 +21,8 @@ export default function Shell() {
   const previous = useRef(pathname)
   const burger = useRef<HTMLButtonElement>(null)
   const covering = mobile && opened
+  const [searching, search] = useDisclosure(false)
+  useHotkeys([['mod+K', search.open]])
 
   // Ditutup sinkron dulu: selama nav terbuka isi masih inert dan tidak bisa difokus.
   function closeNav(focus: RefObject<HTMLElement | null>) {
@@ -46,6 +50,7 @@ export default function Shell() {
   return (
     <>
       <Notifications position="bottom-right" />
+      <Search opened={searching} onClose={search.close} />
       <a href="#isi" className="skip" onClick={(e) => { e.preventDefault(); closeNav(main) }}>Langsung ke isi</a>
       <AppShell navbar={{ width: 256, breakpoint: 'sm', collapsed: { mobile: !opened } }} header={{ height: { base: 52, sm: 0 } }}>
         <AppShell.Header hiddenFrom="sm" className="mobilebar">
@@ -61,7 +66,7 @@ export default function Shell() {
           inert={mobile && !opened}
           onClick={(e) => { if (covering && (e.target as Element).closest('a')) closeNav(main) }}
         >
-          <Sidebar pathname={pathname} />
+          <Sidebar pathname={pathname} onSearch={() => { nav.close(); search.open() }} />
         </AppShell.Navbar>
         <AppShell.Main id="isi" ref={main} tabIndex={-1} inert={covering}>
           <RouteBoundary>
@@ -75,7 +80,8 @@ export default function Shell() {
   )
 }
 
-function Sidebar({ pathname }: { pathname: string }) {
+function Sidebar({ pathname, onSearch }: { pathname: string; onSearch: () => void }) {
+  const [account, setAccount] = useState(false)
   const { data: me } = useMe()
   const workspaces = useWorkspaces()
   const logout = useLogout()
@@ -86,6 +92,8 @@ function Sidebar({ pathname }: { pathname: string }) {
     <>
       <Box px={8} mb="lg" visibleFrom="sm"><Logo /></Box>
       <NavLink component={Link} to="/" label="Beranda" leftSection={<IconHome size={17} />} active={pathname === '/'} aria-current={pathname === '/' ? 'page' : undefined} />
+      <NavLink component={Link} to="/tugas" label="Tugas saya" leftSection={<IconChecklist size={17} />} active={pathname === '/tugas'} aria-current={pathname === '/tugas' ? 'page' : undefined} />
+      <NavLink component="button" type="button" label="Cari" title="Ctrl+K" leftSection={<IconSearch size={17} />} onClick={onSearch} />
       <Box flex={1} mt="md" mih={0} style={{ overflowY: 'auto' }}>
         {workspaces.isPending && (
           <Stack gap="sm" px={12} aria-busy="true">
@@ -160,10 +168,12 @@ function Sidebar({ pathname }: { pathname: string }) {
               data={[{ value: 'light', label: 'Terang' }, { value: 'dark', label: 'Gelap' }, { value: 'auto', label: 'Sistem' }]}
             />
             <Menu.Divider />
+            <Menu.Item leftSection={<IconUser size={15} />} onClick={() => setAccount(true)}>Akun</Menu.Item>
             <Menu.Item leftSection={<IconLogout size={15} />} onClick={() => { if (!logout.isPending) logout.mutate() }}>Keluar</Menu.Item>
           </Menu.Dropdown>
         </Menu>
       )}
+      {me && <Account me={me} opened={account} onClose={() => setAccount(false)} />}
     </>
   )
 }

@@ -13,6 +13,10 @@ export function activityText(kind: string, data: Activity['data']): string {
     }
     case 'card_moved':
       return `Dipindah dari ${data?.from} ke ${data?.to}`
+    case 'card_archived':
+      return 'Card diarsipkan'
+    case 'card_restored':
+      return 'Card dikembalikan dari arsip'
     case 'comment_added':
       return 'Komentar ditambahkan'
     case 'assignee_added':
