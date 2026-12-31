@@ -48,7 +48,7 @@ export default function Home() {
         <Box key={ws.id} mb={40} component="section" aria-labelledby={`ws-${ws.id}`}>
           <Group mb="md" gap="md">
             <Title order={2} size="h4" id={`ws-${ws.id}`}>{ws.name}</Title>
-            <Avatar.Group spacing={6}>
+            <Avatar.Group spacing={2}>
               {ws.members.slice(0, shownMembers).map((m) => <Person key={m.id} id={m.id} name={m.name} size={28} />)}
               {ws.members.length > shownMembers && (
                 <Avatar size={28} radius={8}>+{ws.members.length - shownMembers}</Avatar>

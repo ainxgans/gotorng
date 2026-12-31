@@ -1,13 +1,14 @@
-import { ActionIcon, AppShell, Badge, Box, Burger, Group, Menu, NavLink, SegmentedControl, Skeleton, Stack, Text, Tooltip, UnstyledButton, VisuallyHidden, useMantineColorScheme, type MantineColorScheme } from '@mantine/core'
+import { ActionIcon, AppShell, Badge, Box, Burger, Group, Indicator, Menu, NavLink, SegmentedControl, Skeleton, Stack, Text, Tooltip, UnstyledButton, VisuallyHidden, useMantineColorScheme, type MantineColorScheme } from '@mantine/core'
 import { useDisclosure, useHotkeys, useMediaQuery } from '@mantine/hooks'
 import { Notifications } from '@mantine/notifications'
 import '@mantine/notifications/styles.css'
-import { IconChecklist, IconHome, IconLayoutKanban, IconLogout, IconSearch, IconSelector, IconSettings, IconUser } from '@tabler/icons-react'
+import { IconBell, IconChecklist, IconHome, IconLayoutKanban, IconLogout, IconSearch, IconSelector, IconSettings, IconUser } from '@tabler/icons-react'
 import { Suspense, useEffect, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, Outlet, useLocation } from 'react-router'
 import { Account } from './Account'
 import { useLogout, useMe, useWorkspaces } from './api'
+import { useInbox } from './inbox'
 import { Person } from './Person'
 import { Search } from './Search'
 import { membersLabel } from './theme'
@@ -21,6 +22,7 @@ export default function Shell() {
   const previous = useRef(pathname)
   const burger = useRef<HTMLButtonElement>(null)
   const covering = mobile && opened
+  const unread = useInbox().data?.unread ?? 0
   const [searching, search] = useDisclosure(false)
   useHotkeys([['mod+K', search.open]])
 
@@ -57,6 +59,11 @@ export default function Shell() {
           <Group h="100%" px="md">
             <Burger ref={burger} opened={opened} onClick={nav.toggle} size="sm" color="#fff" aria-label="Menu" aria-expanded={opened} />
             <Logo />
+            <Indicator ml="auto" disabled={!unread} color="red.9" size={16} offset={4} label={unread > 9 ? '9+' : unread}>
+              <ActionIcon component={Link} to="/notifikasi" size="lg" variant="subtle" className="onDark" aria-label={unread ? `Notifikasi, ${unread} belum dibaca` : 'Notifikasi'}>
+                <IconBell size={20} />
+              </ActionIcon>
+            </Indicator>
           </Group>
         </AppShell.Header>
         <AppShell.Navbar
@@ -66,7 +73,7 @@ export default function Shell() {
           inert={mobile && !opened}
           onClick={(e) => { if (covering && (e.target as Element).closest('a')) closeNav(main) }}
         >
-          <Sidebar pathname={pathname} onSearch={() => { nav.close(); search.open() }} />
+          <Sidebar pathname={pathname} unread={unread} onSearch={() => { nav.close(); search.open() }} />
         </AppShell.Navbar>
         <AppShell.Main id="isi" ref={main} tabIndex={-1} inert={covering}>
           <RouteBoundary>
@@ -80,7 +87,7 @@ export default function Shell() {
   )
 }
 
-function Sidebar({ pathname, onSearch }: { pathname: string; onSearch: () => void }) {
+function Sidebar({ pathname, unread, onSearch }: { pathname: string; unread: number; onSearch: () => void }) {
   const [account, setAccount] = useState(false)
   const { data: me } = useMe()
   const workspaces = useWorkspaces()
@@ -93,6 +100,17 @@ function Sidebar({ pathname, onSearch }: { pathname: string; onSearch: () => voi
       <Box px={8} mb="lg" visibleFrom="sm"><Logo /></Box>
       <NavLink component={Link} to="/" label="Beranda" leftSection={<IconHome size={17} />} active={pathname === '/'} aria-current={pathname === '/' ? 'page' : undefined} />
       <NavLink component={Link} to="/tugas" label="Tugas saya" leftSection={<IconChecklist size={17} />} active={pathname === '/tugas'} aria-current={pathname === '/tugas' ? 'page' : undefined} />
+      <NavLink
+        component={Link}
+        to="/notifikasi"
+        label="Notifikasi"
+        leftSection={<IconBell size={17} />}
+        active={pathname === '/notifikasi'}
+        aria-current={pathname === '/notifikasi' ? 'page' : undefined}
+        rightSection={unread > 0 && (
+          <Badge size="sm" color="red.9" variant="filled">{unread > 99 ? '99+' : unread}<VisuallyHidden> belum dibaca</VisuallyHidden></Badge>
+        )}
+      />
       <NavLink component="button" type="button" label="Cari" title="Ctrl+K" leftSection={<IconSearch size={17} />} onClick={onSearch} />
       <Box flex={1} mt="md" mih={0} style={{ overflowY: 'auto' }}>
         {workspaces.isPending && (
@@ -112,7 +130,7 @@ function Sidebar({ pathname, onSearch }: { pathname: string; onSearch: () => voi
           <Box key={w.id} mb="md">
             <Group justify="space-between" wrap="nowrap" px={12} mb={4}>
               <Text size="xs" fw={600} className="faint" truncate>{w.name}</Text>
-              <ActionIcon component={Link} to={`/w/${w.id}`} size="sm" variant="subtle" className="onDark" aria-label={`${membersLabel(w.role)} ${w.name}`}>
+              <ActionIcon component={Link} to={`/w/${w.id}`} size={28} variant="subtle" className="onDark" aria-label={`${membersLabel(w.role)} ${w.name}`}>
                 <IconSettings size={14} />
               </ActionIcon>
             </Group>

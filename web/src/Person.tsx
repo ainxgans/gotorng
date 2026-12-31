@@ -10,7 +10,7 @@ export function Person({ id, name, size = 26, ...rest }: Props) {
     <Tooltip label={name}>
       <Avatar
         size={size}
-        radius={Math.round(size / 3.6)}
+        radius={size < 30 ? 6 : 8}
         name={name}
         color={colors[(id - 1) % colors.length]}
         variant="filled"

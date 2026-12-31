@@ -263,6 +263,9 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 			}
 			return errStaleCard
 		}
+		if err := notify(ctx, tx, acc, id, u.ID, nil, "mentioned", newMentions(c.Description, *in.Description)); err != nil {
+			return err
+		}
 		c.Title, c.Description, c.Priority, c.StartDate, c.DueDate = *in.Title, *in.Description, priority, start, due
 		c.Version++
 		if len(fields) == 0 {

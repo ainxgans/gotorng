@@ -390,6 +390,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
         {lists.length > 0 && (
           <Group mt="sm" gap="sm" justify="space-between">
             <Group gap={6} role="group" className="filters" aria-label="Saring card">
+              <Filters labels={board.labels} picked={applied} onChange={setFilter} />
               {board.members.map((m) => (
                 <UnstyledButton key={m.id} className="who" aria-pressed={who === m.id} aria-label={`Card ${m.name}`} onClick={() => setWho(who === m.id ? null : m.id)}>
                   <Person id={m.id} name={m.name} size={28} aria-hidden />
@@ -401,7 +402,6 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
               <Button size="xs" color="red.9" variant={late ? 'filled' : 'default'} leftSection={<IconAlertTriangle size={14} />} aria-pressed={late} onClick={() => setLate(!late)}>
                 Terlambat
               </Button>
-              <Filters labels={board.labels} picked={applied} onChange={setFilter} />
             </Group>
             <Group gap="sm" w={{ base: '100%', sm: 300 }} wrap="nowrap">
               <Progress.Root size={8} flex={1} aria-hidden="true">

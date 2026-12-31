@@ -57,6 +57,9 @@ func (a *App) createComment(w http.ResponseWriter, r *http.Request, u User) erro
 		if err != nil {
 			return err
 		}
+		if err := notifyComment(ctx, tx, acc, cardID, u.ID, c.ID, body); err != nil {
+			return err
+		}
 		return logActivity(ctx, tx, acc.BoardID, &cardID, u.ID, "comment_added", nil)
 	})
 	if err != nil {
@@ -82,8 +85,9 @@ func (a *App) updateComment(w http.ResponseWriter, r *http.Request, u User) erro
 	ctx := r.Context()
 	c := comment{ID: id, UserID: u.ID, UserName: u.Name, Body: body, Edited: true}
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
-		var author int64
-		err := tx.QueryRow(ctx, `SELECT user_id FROM comments WHERE id = $1`, id).Scan(&author)
+		var author, card int64
+		var old string
+		err := tx.QueryRow(ctx, `SELECT user_id, card_id, body FROM comments WHERE id = $1`, id).Scan(&author, &card, &old)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
@@ -92,6 +96,9 @@ func (a *App) updateComment(w http.ResponseWriter, r *http.Request, u User) erro
 		}
 		if author != u.ID {
 			return apiError{http.StatusForbidden, "Hanya penulisnya yang boleh mengubah komentar"}
+		}
+		if err := notify(ctx, tx, acc, card, u.ID, &id, "mentioned", newMentions(old, body)); err != nil {
+			return err
 		}
 		return tx.QueryRow(ctx, `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1 RETURNING created_at`, id, body).
 			Scan(&c.CreatedAt)

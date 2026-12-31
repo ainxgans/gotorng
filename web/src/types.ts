@@ -158,6 +158,25 @@ export interface FoundCard {
   boardName: string
 }
 
+export interface Notification {
+  id: number
+  kind: 'assigned' | 'mentioned' | 'commented'
+  actorId: number
+  actorName: string
+  cardId: number
+  cardTitle: string
+  boardId: number
+  boardName: string
+  snippet: string
+  createdAt: string
+  read: boolean
+}
+
+export interface Inbox {
+  unread: number
+  items: Notification[]
+}
+
 export interface CardDetail {
   card: Card
   assigneeIds: number[]

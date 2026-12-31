@@ -102,6 +102,9 @@ func (a *App) Handler() http.Handler {
 	mux.Handle("GET /api/me/cards", a.authed(a.myCards))
 	mux.Handle("PATCH /api/me", a.authed(a.renameMe))
 	mux.Handle("POST /api/me/password", a.authed(a.changePassword))
+	mux.Handle("GET /api/me/notifications", a.authed(a.getInbox))
+	mux.Handle("POST /api/me/notifications/read", a.authed(a.readInbox))
+	mux.Handle("PUT /api/cards/{id}/seen", a.authed(a.seenCard))
 	mux.Handle("GET /api/search", a.authed(a.search))
 	mux.Handle("/", http.HandlerFunc(a.serveStatic))
 

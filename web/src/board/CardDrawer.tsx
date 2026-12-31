@@ -1,6 +1,6 @@
 import '@mantine/dates/styles.css'
 import 'dayjs/locale/id'
-import { Alert, Button, CloseButton, Grid, Group, Modal, MultiSelect, Paper, Select, SimpleGrid, Stack, Tabs, Text, Textarea, Timeline } from '@mantine/core'
+import { Alert, Button, CloseButton, Group, Modal, MultiSelect, Paper, Select, SimpleGrid, Stack, Tabs, Text, Textarea, Timeline } from '@mantine/core'
 import { DatePickerInput } from '@mantine/dates'
 import { useDebouncedValue } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
@@ -18,6 +18,7 @@ import {
   begin, closeStep, commitTitle, dropField, emptyState, end, holdsText, onConflict, onDeleted, onFailure, onSaved, saveStep,
   saving, unsaved, viewDrafts, type FlowState, type SaveKey,
 } from './cardFlow'
+import { useSeen } from '../inbox'
 import { listOf } from './dnd'
 import { Editor } from './Editor'
 import { Checklist, Files, LabelPicker, type Act } from './Extras'
@@ -80,6 +81,8 @@ const datePicker = {
   valueFormat: 'D MMM YYYY',
   clearable: true,
   leftSection: <IconCalendarEvent size={16} />,
+  leftSectionWidth: 32,
+  rightSectionWidth: 28,
   ariaLabels: {
     previousMonth: 'Bulan sebelumnya', nextMonth: 'Bulan berikutnya', monthLevelControl: 'Pilih bulan',
     previousYear: 'Tahun sebelumnya', nextYear: 'Tahun berikutnya', yearLevelControl: 'Pilih tahun',
@@ -101,6 +104,8 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   const me = useMe().data!
   const { card } = detail
   const queryKey = ['card', card.id]
+  const people = board.members.filter((m) => m.id !== me.id)
+  useSeen(card.id)
   const [state, live, update] = useLiveState()
   const queue = useRef(Promise.resolve())
   const [expired, setExpired] = useState(false)
@@ -385,6 +390,18 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     ? <Rendered>{card.description}</Rendered>
     : <Text size="sm" c="dimmed">Belum ada deskripsi.</Text>
 
+  // Di HP tombol ini ada di paling bawah, di layar lebar di kolom samping.
+  const actions = (
+    <>
+      {!card.archived && (
+        <Button variant="default" leftSection={<IconArchive size={15} />} onClick={async () => { await setArchived(true); onClose() }}>Arsipkan</Button>
+      )}
+      <Button variant="light" color="red" className="danger" leftSection={<IconTrash size={15} />} onClick={() => { remove.reset(); setConfirming(true) }}>
+        Hapus card
+      </Button>
+    </>
+  )
+
   return (
     <>
       {error}
@@ -424,8 +441,8 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
         </Stack>
       )}
       {card.coverId !== null && !deleted && <img className="banner" src={`/api/files/${card.coverId}`} alt="" />}
-      <Grid gap="xl">
-        <Grid.Col span={{ base: 12, sm: deleted ? 12 : 8 }} order={{ base: 2, sm: 1 }}>
+      <div className="detail" data-single={deleted || undefined}>
+        <div className="detaildesc">
           <Group justify="space-between" mb={6} mih={26}>
             <Text fw={700} size="sm">Deskripsi</Text>
             {!editing && !deleted && (
@@ -447,6 +464,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                     readOnly={deleted}
                     value={values.description}
                     onChange={(value) => change('description', value)}
+                    people={people}
                     onUpload={upload}
                     onUploading={(description) => setInserting((old) => ({ ...old, description }))}
                   />
@@ -470,9 +488,11 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               )}
             </Stack>
           ) : description}
+        </div>
 
+        <div className="detailrest">
           {(!deleted || detail.checklist.length > 0) && (
-            <Stack gap="xl" mt="xl">
+            <Stack gap="xl">
               <Checklist cardId={card.id} items={detail.checklist} act={act} readOnly={deleted} />
               {!deleted && (
                 <Files
@@ -538,6 +558,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                             readOnly={deleted || !!state.pending.edit}
                             value={state.edit.value}
                             onChange={(value) => update((s) => ({ edit: s.edit && { ...s.edit, value } }))}
+                            people={people}
                             onUpload={upload}
                             onUploading={(edit) => setInserting((old) => ({ ...old, edit }))}
                           />
@@ -563,6 +584,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                           readOnly={deleted || !!state.pending.comment}
                           value={state.comment}
                           onChange={(comment) => update(() => ({ comment }))}
+                          people={people}
                           onUpload={upload}
                           onUploading={(comment) => setInserting((old) => ({ ...old, comment }))}
                         />
@@ -589,12 +611,14 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               {detail.activities.length === 50 && <Text size="xs" c="dimmed" mt="sm">Hanya 50 aktivitas terakhir yang ditampilkan.</Text>}
             </Tabs.Panel>
           </Tabs>
-        </Grid.Col>
+          {!deleted && <Stack hiddenFrom="sm" mt="xl" gap="sm">{actions}</Stack>}
+        </div>
         {!deleted && (
-          <Grid.Col span={{ base: 12, sm: 4 }} order={{ base: 1, sm: 2 }}>
-            <SimpleGrid className="side" cols={{ base: 2, sm: 1 }} spacing="md">
+          <div className="detailside">
+            <SimpleGrid className="side" cols={{ base: 2, sm: 1 }} spacing={{ base: 'sm', sm: 'md' }}>
               <Select
                 label="List"
+                className="wide"
                 allowDeselect={false}
                 data={view.lists.map((l) => ({ value: String(l.id), label: l.name }))}
                 value={String(listId)}
@@ -602,6 +626,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               />
               <MultiSelect
                 label="Penanggung jawab"
+                className="wide"
                 placeholder={detail.assigneeIds.length ? undefined : 'Belum ada'}
                 searchable
                 nothingFoundMessage="Tidak ada anggota dengan nama itu"
@@ -629,6 +654,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                 label="Prioritas"
                 placeholder="Belum ada"
                 clearable
+                clearSectionMode="clear"
                 allowDeselect={false}
                 // Harus undefined: focus trap Mantine juga melewati aria-hidden="false".
                 clearButtonProps={{ 'aria-label': 'Hapus prioritas', 'aria-hidden': undefined, tabIndex: 0 }}
@@ -668,16 +694,11 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               />
               {conflict('dueDate', dateOf(card.dueDate))}
               {fieldError('dueDate')}
-              {!card.archived && (
-                <Button variant="default" className="wide" leftSection={<IconArchive size={15} />} onClick={async () => { await setArchived(true); onClose() }}>Arsipkan</Button>
-              )}
-              <Button variant="light" color="red" className="danger" leftSection={<IconTrash size={15} />} onClick={() => { remove.reset(); setConfirming(true) }}>
-                Hapus card
-              </Button>
+              <Stack visibleFrom="sm" gap="md">{actions}</Stack>
             </SimpleGrid>
-          </Grid.Col>
+          </div>
         )}
-      </Grid>
+      </div>
 
       <Modal opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={700}>Hapus card ini?</Text>}>
         <Text size="sm">Card beserta komentar dan lampirannya terhapus dan tidak bisa dikembalikan.</Text>
