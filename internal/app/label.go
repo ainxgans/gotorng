@@ -147,6 +147,17 @@ func (a *App) toggle(w http.ResponseWriter, r *http.Request, u User, param, kind
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
+		switch event {
+		case "assignee_added":
+			err = notify(ctx, tx, acc, card, u.ID, nil, "assigned", []int64{target})
+		case "assignee_removed":
+			// Penugasan yang dibatalkan sebelum sempat dibaca tidak perlu diberitahukan lagi.
+			_, err = tx.Exec(ctx, `DELETE FROM notifications WHERE card_id = $1 AND user_id = $2
+				AND kind = 'assigned' AND read_at IS NULL`, card, target)
+		}
+		if err != nil {
+			return err
+		}
 		return logActivity(ctx, tx, acc.BoardID, &card, u.ID, event, map[string]any{"name": name})
 	})
 	if err != nil {
