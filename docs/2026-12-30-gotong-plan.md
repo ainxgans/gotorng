@@ -6,7 +6,7 @@
 
 **Architecture:** Satu binary Go melayani JSON API, SSE, dan hasil build React yang di-embed. Semua tulisan di dalam board lewat satu helper transaksi yang mengunci baris board, lalu memberi sinyal ke hub di memori setelah commit. Klien memuat ulang data saat menerima sinyal.
 
-**Tech Stack:** Go 1.25 `net/http`, `pgx/v5`, `golang.org/x/crypto/bcrypt`, Postgres 17, React + TypeScript (Vite), TanStack Query, react-router, `@dnd-kit/core` + `@dnd-kit/sortable`, react-markdown, vitest.
+**Tech Stack:** Go 1.25 `net/http`, `pgx/v5`, `golang.org/x/crypto/bcrypt`, Postgres 17, React + TypeScript (Vite), Mantine (`@mantine/core`, `@mantine/dates`, `@mantine/hooks`, `@mantine/notifications`) + dayjs, `@tabler/icons-react`, `@fontsource-variable/instrument-sans`, TanStack Query, react-router, `@dnd-kit/core` + `@dnd-kit/sortable`, react-markdown, vitest; `postcss` + `postcss-preset-mantine` saat build.
 
 **Spec:** `docs/2026-12-30-gotong-design.md`
 
