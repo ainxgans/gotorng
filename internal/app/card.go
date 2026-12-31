@@ -26,6 +26,8 @@ type Card struct {
 	DueDate     *string `json:"dueDate"`
 	CoverID     *int64  `json:"coverId"`
 	Archived    bool    `json:"archived"`
+	Template    bool    `json:"template"` // selalu bersama Archived
+	Repeat      *string `json:"repeat"`
 	Version     int     `json:"version"`
 }
 
@@ -65,8 +67,8 @@ func samePtr[T comparable](a, b *T) bool {
 func loadCard(ctx context.Context, q querier, id int64) (Card, error) {
 	var c Card
 	err := q.QueryRow(ctx, `SELECT c.id, l.board_id, c.list_id, c.title, c.description, c.priority,
-		to_char(c.start_date, 'YYYY-MM-DD'), to_char(c.due_date, 'YYYY-MM-DD'), c.cover_id, c.archived_at IS NOT NULL, c.version FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, id).
-		Scan(&c.ID, &c.BoardID, &c.ListID, &c.Title, &c.Description, &c.Priority, &c.StartDate, &c.DueDate, &c.CoverID, &c.Archived, &c.Version)
+		to_char(c.start_date, 'YYYY-MM-DD'), to_char(c.due_date, 'YYYY-MM-DD'), c.cover_id, c.archived_at IS NOT NULL, c.template, c.repeat, c.version FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, id).
+		Scan(&c.ID, &c.BoardID, &c.ListID, &c.Title, &c.Description, &c.Priority, &c.StartDate, &c.DueDate, &c.CoverID, &c.Archived, &c.Template, &c.Repeat, &c.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, errNotFound
 	}
@@ -251,7 +253,9 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 				fields = append(fields, f.name)
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE cards SET title = $3, description = $4, priority = $5, start_date = $6, due_date = $7,
+		tag, err := tx.Exec(ctx, `UPDATE cards SET title = $3, description = $4, priority = $5, start_date = $6, due_date = $7::date,
+			repeat = CASE WHEN $7::date IS NOT NULL THEN repeat END,
+			repeat_day = CASE WHEN $7::date IS DISTINCT FROM due_date THEN extract(day FROM $7::date)::int ELSE repeat_day END,
 			version = version + 1 WHERE id = $1 AND version = $2`,
 			id, c.Version, *in.Title, *in.Description, priority, start, due)
 		if err != nil {
@@ -268,6 +272,9 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 		}
 		c.Title, c.Description, c.Priority, c.StartDate, c.DueDate = *in.Title, *in.Description, priority, start, due
 		c.Version++
+		if due == nil {
+			c.Repeat = nil
+		}
 		if len(fields) == 0 {
 			return nil
 		}
@@ -335,6 +342,9 @@ func (a *App) moveCard(w http.ResponseWriter, r *http.Request, u User) error {
 		if err := saveOrder(ctx, tx, "cards", rest); err != nil {
 			return err
 		}
+		if err := finishCard(ctx, tx, acc, c, to, u.ID); err != nil {
+			return err
+		}
 		return logActivity(ctx, tx, acc.BoardID, &id, u.ID, "card_moved", map[string]any{"from": fromName, "to": toName})
 	})
 	if err != nil {
@@ -363,6 +373,9 @@ func (a *App) deleteCard(w http.ResponseWriter, r *http.Request, u User) error {
 			return errNotFound
 		}
 		if err != nil {
+			return err
+		}
+		if files, err = unusedFiles(ctx, tx, files); err != nil {
 			return err
 		}
 		return logActivity(ctx, tx, acc.BoardID, nil, u.ID, "card_deleted", map[string]any{"title": title})
