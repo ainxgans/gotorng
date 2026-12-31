@@ -4,6 +4,7 @@ import { activityText, formatWhen } from './activity'
 describe('activityText', () => {
   it('satu kalimat untuk tiap kind dari backend', () => {
     expect(activityText('card_created', { title: 'x' })).toBe('Card dibuat')
+    expect(activityText('card_created', { title: 'x', via: 'template' })).toBe('Card dibuat dari template')
     expect(activityText('card_updated', { fields: ['dueDate'] })).toBe('Deadline diubah')
     expect(activityText('card_updated', { fields: ['title', 'description', 'assigneeId'] })).toBe('Judul, deskripsi, dan penanggung jawab diubah')
     expect(activityText('card_moved', { from: 'Antre', to: 'Selesai' })).toBe('Dipindah dari Antre ke Selesai')

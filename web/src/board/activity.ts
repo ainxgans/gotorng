@@ -1,12 +1,13 @@
 import type { Activity } from '../types'
 
-const fieldNames: Record<string, string> = { title: 'judul', description: 'deskripsi', assigneeId: 'penanggung jawab', priority: 'prioritas', startDate: 'tanggal mulai', dueDate: 'deadline' }
+const fieldNames: Record<string, string> = { title: 'judul', description: 'deskripsi', assigneeId: 'penanggung jawab', priority: 'prioritas', startDate: 'tanggal mulai', dueDate: 'deadline', repeat: 'pengulangan' }
+const createdVia: Record<string, string> = { repeat: 'Card dibuat otomatis dari card berulang', template: 'Card dibuat dari template', card: 'Template dibuat dari card' }
 const list = new Intl.ListFormat('id-ID', { type: 'conjunction' })
 
 export function activityText(kind: string, data: Activity['data']): string {
   switch (kind) {
     case 'card_created':
-      return 'Card dibuat'
+      return (data?.via && createdVia[data.via]) || 'Card dibuat'
     case 'card_updated': {
       const text = list.format((data?.fields ?? []).map((f) => fieldNames[f] ?? f))
       return text ? `${text[0].toUpperCase()}${text.slice(1)} diubah` : 'Card diubah'

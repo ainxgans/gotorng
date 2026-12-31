@@ -3,7 +3,7 @@ import type { Card } from '../types'
 import { discard, edit, isDirty, patchBody, rebase, settle, sync, type Drafts } from './cardDraft'
 
 const card = (over: Partial<Card> = {}): Card => ({
-  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', priority: null, startDate: null, dueDate: null, coverId: null, archived: false, version: 1, ...over,
+  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', priority: null, startDate: null, dueDate: null, coverId: null, archived: false, template: false, repeat: null, version: 1, ...over,
 })
 const sent = (drafts: Drafts, field: 'description' | 'priority') => ({ version: drafts[field]!.version, value: drafts[field]!.value })
 

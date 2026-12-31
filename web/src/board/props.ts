@@ -1,4 +1,4 @@
-import type { BoardCard, Label } from '../types'
+import type { BoardCard, Label, Repeat } from '../types'
 
 export const priorities = [
   { value: 1, label: 'Rendah', color: 'gray' },
@@ -8,6 +8,10 @@ export const priorities = [
 ]
 
 export const priorityOf = (value: number | null) => priorities.find((p) => p.value === value)
+
+export const repeats: { value: Repeat; label: string }[] = [
+  { value: 'daily', label: 'Harian' }, { value: 'weekly', label: 'Mingguan' }, { value: 'monthly', label: 'Bulanan' },
+]
 
 // Sama dengan labelColors di backend.
 export const labelColors: { value: Label['color']; label: string }[] = [

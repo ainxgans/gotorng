@@ -1,14 +1,14 @@
 import { ActionIcon, Avatar, Badge, Box, Group, Menu, Paper, Stack, Text, TextInput, Title, Tooltip, VisuallyHidden } from '@mantine/core'
 import { useReducedMotion } from '@mantine/hooks'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { IconAlignLeft, IconArchive, IconCalendarEvent, IconDots, IconFlag, IconFlagFilled, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTrash, IconUserPlus } from '@tabler/icons-react'
+import { IconAlignLeft, IconArchive, IconCalendarEvent, IconDots, IconFlag, IconFlagFilled, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconRepeat, IconTemplate, IconTrash, IconUserPlus } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Person } from '../Person'
 import type { BoardCard, BoardList, Label } from '../types'
 import { dueLabel } from './due'
 import { LabelBadge } from './LabelBadge'
-import { priorityOf } from './props'
+import { priorityOf, repeats } from './props'
 
 const dueColor = { late: 'red', today: 'orange', normal: 'gray' }
 const dueClass = { late: undefined, today: 'today', normal: 'quiet' }
@@ -26,7 +26,8 @@ export function CardFace({ card, done, today, names, labels, lifted, flash }: { 
   const priority = done ? undefined : priorityOf(card.priority)
   const own = card.labelIds.flatMap((id) => labels.get(id) ?? [])
   const people = card.assigneeIds
-  const hasMeta = !done || people.length > 0 || card.hasDescription || card.commentCount > 0 || card.attachmentCount > 0 || card.checkTotal > 0
+  const repeat = repeats.find((r) => r.value === card.repeat)?.label.toLowerCase()
+  const hasMeta = !done || !!repeat || people.length > 0 || card.hasDescription || card.commentCount > 0 || card.attachmentCount > 0 || card.checkTotal > 0
   return (
     <Paper className="card" data-lifted={lifted || undefined} data-flash={flash || undefined} data-late={due?.tone === 'late' || undefined}>
       {/* ponytail: gambar asli, bukan thumbnail; buat versi kecil di server kalau board terasa berat. */}
@@ -50,6 +51,7 @@ export function CardFace({ card, done, today, names, labels, lifted, flash }: { 
                 </Badge>
               )}
               {start && <Text size="xs" className="meta">Mulai {dayText.format(new Date(start))}</Text>}
+              {repeat && <IconRepeat size={15} className="meta" role="img" aria-label={`Berulang ${repeat}`} />}
               {card.hasDescription && <IconAlignLeft size={15} className="meta" role="img" aria-label="Ada deskripsi" />}
               {card.checkTotal > 0 && <Count icon={IconListCheck} text={`${card.checkDone}/${card.checkTotal}`} label="checklist selesai" />}
               {card.attachmentCount > 0 && <Count icon={IconPaperclip} text={card.attachmentCount} label="lampiran" />}
@@ -120,7 +122,7 @@ export function QuickAdd({ label, placeholder, maxLength, onAdd, onClose }: {
   )
 }
 
-export function ListColumn({ list, cards, color, done, today, names, labels, dragging, holding, highlighted, onOpen, onAdd, onRename, onArchive, onDelete }: {
+export function ListColumn({ list, cards, color, done, today, names, labels, dragging, holding, highlighted, onOpen, onAdd, onTemplate, onRename, onArchive, onDelete }: {
   list: BoardList
   cards: BoardCard[] // yang lolos saringan
   color: string
@@ -133,6 +135,7 @@ export function ListColumn({ list, cards, color, done, today, names, labels, dra
   highlighted: ReadonlySet<number>
   onOpen: (cardId: number) => void
   onAdd: (title: string) => Promise<unknown>
+  onTemplate: () => void
   onRename: () => void
   onArchive: () => void
   onDelete: () => void
@@ -162,6 +165,7 @@ export function ListColumn({ list, cards, color, done, today, names, labels, dra
             <ActionIcon variant="subtle" color="gray" aria-label={`Menu ${list.name}`}><IconDots size={16} /></ActionIcon>
           </Menu.Target>
           <Menu.Dropdown>
+            <Menu.Item leftSection={<IconTemplate size={15} />} onClick={onTemplate}>Buat dari template</Menu.Item>
             <Menu.Item leftSection={<IconPencil size={15} />} onClick={onRename}>Ganti nama</Menu.Item>
             {list.cards.length === 0 ? (
               <Menu.Item color="red" leftSection={<IconTrash size={15} />} onClick={onDelete}>Hapus list</Menu.Item>
