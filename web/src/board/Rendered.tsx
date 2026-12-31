@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { isOwnFile } from './markdown'
+import { isMention } from './mention'
 
 // URL berbahaya (mis. javascript:) sudah dikosongkan react-markdown; jangan jadikan link.
 const outside = (href: string | undefined, children: ReactNode, title?: string) =>
@@ -10,6 +11,7 @@ const outside = (href: string | undefined, children: ReactNode, title?: string) 
 
 const components: Components = {
   a: ({ href, children, title, node }) =>
+    isMention(href) ? <span className="mention">{children}</span> :
     // Gambar di dalam link sudah jadi link sendiri, jadi link luarnya ditaruh di sebelahnya.
     node?.children.some((c) => c.type === 'element' && c.tagName === 'img')
       ? <>{children} ({outside(href, 'tautan', title)})</>

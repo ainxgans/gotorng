@@ -40,6 +40,12 @@ Ditunda: editor block ala Notion, sprint, custom workflow, automation, notifikas
 - Komentar bisa diubah penulisnya saja; owner hanya bisa menghapus.
 - User bisa mengganti nama dan password sendiri; ganti password mengeluarkan perangkat lain.
 
+### Tambahan 2026-12-31: mention dan notifikasi
+
+- **Mention** ditulis dengan `@` di komentar atau deskripsi, dan disimpan sebagai link Markdown `[@Nama](/u/id)`.
+- **Notifikasi** (`/notifikasi`): ditugaskan, disebut, atau ada komentar baru di card yang dipegang atau pernah dikomentari. Tidak pernah untuk tindakan sendiri, dan hanya untuk anggota workspace.
+- Notifikasi sebuah card terbaca saat card itu dibuka. Di dalam board pembaruannya realtime, di halaman lain dicek tiap menit.
+
 ## Pendekatan
 
 | Pilihan | Trade-off |

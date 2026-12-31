@@ -5,6 +5,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { api } from './api'
+import { plainText } from './board/mention'
 import type { FoundCard } from './types'
 import { LoadError } from './ui'
 
@@ -42,7 +43,7 @@ function SearchBox({ onPick }: { onPick: () => void }) {
           <Link key={card.id} to={`/b/${card.boardId}/c/${card.id}`} className="row" onClick={onPick}>
             <Box flex={1} miw={0}>
               <Text size="sm" fw={600}>{card.title}</Text>
-              {card.snippet && <Text size="xs" lineClamp={2}>{card.snippet}</Text>}
+              {card.snippet && <Text size="xs" lineClamp={2}>{plainText(card.snippet)}</Text>}
               <Text size="xs" c="dimmed">{card.boardName} / {card.listName}</Text>
             </Box>
             {card.archived && <Group><Badge variant="light" color="gray" radius="sm" tt="none" className="quiet">Arsip</Badge></Group>}

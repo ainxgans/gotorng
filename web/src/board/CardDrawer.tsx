@@ -18,6 +18,7 @@ import {
   begin, closeStep, commitTitle, dropField, emptyState, end, holdsText, onConflict, onDeleted, onFailure, onSaved, saveStep,
   saving, unsaved, viewDrafts, type FlowState, type SaveKey,
 } from './cardFlow'
+import { useSeen } from '../inbox'
 import { listOf } from './dnd'
 import { Editor } from './Editor'
 import { Checklist, Files, LabelPicker, type Act } from './Extras'
@@ -101,6 +102,8 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   const me = useMe().data!
   const { card } = detail
   const queryKey = ['card', card.id]
+  const people = board.members.filter((m) => m.id !== me.id)
+  useSeen(card.id)
   const [state, live, update] = useLiveState()
   const queue = useRef(Promise.resolve())
   const [expired, setExpired] = useState(false)
@@ -447,6 +450,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                     readOnly={deleted}
                     value={values.description}
                     onChange={(value) => change('description', value)}
+                    people={people}
                     onUpload={upload}
                     onUploading={(description) => setInserting((old) => ({ ...old, description }))}
                   />
@@ -538,6 +542,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                             readOnly={deleted || !!state.pending.edit}
                             value={state.edit.value}
                             onChange={(value) => update((s) => ({ edit: s.edit && { ...s.edit, value } }))}
+                            people={people}
                             onUpload={upload}
                             onUploading={(edit) => setInserting((old) => ({ ...old, edit }))}
                           />
@@ -563,6 +568,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                           readOnly={deleted || !!state.pending.comment}
                           value={state.comment}
                           onChange={(comment) => update(() => ({ comment }))}
+                          people={people}
                           onUpload={upload}
                           onUploading={(comment) => setInserting((old) => ({ ...old, comment }))}
                         />

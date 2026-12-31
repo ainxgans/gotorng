@@ -17,6 +17,7 @@ const Auth = lazyPage(() => import('./pages/Auth'))
 const Board = lazyPage(() => import('./pages/Board'))
 const Home = lazyPage(() => import('./pages/Home'))
 const Mine = lazyPage(() => import('./pages/Mine'))
+const Inbox = lazyPage(() => import('./pages/Inbox'))
 const Shell = lazyPage(() => import('./Shell'))
 const Invite = lazyPage(() => import('./pages/Invite'))
 const Workspace = lazyPage(() => import('./pages/Workspace'))
@@ -51,6 +52,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route element={<RequireAuth><Shell /></RequireAuth>}>
       <Route path="/" element={<Home />} />
       <Route path="/tugas" element={<Mine />} />
+      <Route path="/notifikasi" element={<Inbox />} />
       <Route path="/w/:id" element={<Workspace />} />
       <Route path="/b/:id" element={<Board />}>
         <Route path="c/:cardId" element={null} />

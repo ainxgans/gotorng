@@ -6,14 +6,16 @@ import Placeholder from '@tiptap/extension-placeholder'
 import { Markdown } from '@tiptap/markdown'
 import { useEditor, type Editor as Tiptap } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
-import type { CardFile } from '../types'
+import type { CardFile, OnlineUser } from '../types'
 import { baseExtensions, fitsEditor } from './markdown'
+import { Mentions } from './Mentions'
 
 type Props = {
   value: string // Markdown
   onChange: (value: string) => void
   onUpload: (file: File) => Promise<CardFile | undefined> // undefined: gagal dan sudah diberitahukan
   onUploading?: (busy: boolean) => void
+  people: OnlineUser[] // yang bisa disebut dengan @
   label: string
   placeholder?: string
   readOnly?: boolean
@@ -60,10 +62,11 @@ export function Editor(props: Props) {
 
 const fileName = (file: CardFile) => file.name.replace(/[[\]\\]/g, '')
 
-function Visual({ value, onChange, onUpload, onUploading, onRaw, label, placeholder, readOnly, autoFocus }: Props & { onRaw: () => void }) {
+function Visual({ value, onChange, onUpload, onUploading, onRaw, people, label, placeholder, readOnly, autoFocus }: Props & { onRaw: () => void }) {
   const shown = useRef(value) // Markdown yang sedang ada di editor
   const self = useRef<Tiptap | null>(null)
   const [uploads, setUploads] = useState(0)
+  const mentionKey = useRef<(e: KeyboardEvent) => boolean>(() => false)
   const live = useRef({ onChange, onUpload, onUploading, onRaw })
   useEffect(() => { live.current = { onChange, onUpload, onUploading, onRaw } })
 
@@ -91,6 +94,7 @@ function Visual({ value, onChange, onUpload, onUploading, onRaw, label, placehol
     editable: !readOnly,
     editorProps: {
       attributes: { 'aria-label': label, role: 'textbox', 'aria-multiline': 'true' },
+      handleKeyDown: (_, e) => mentionKey.current(e),
       handlePaste: (_, e) => {
         const files = [...(e.clipboardData?.files ?? [])]
         // Tempelan dari pengolah kata membawa teks sekaligus gambarnya; yang dipakai teksnya.
@@ -147,11 +151,14 @@ function Visual({ value, onChange, onUpload, onUploading, onRaw, label, placehol
             </RichTextEditor.ControlsGroup>
           </RichTextEditor.Toolbar>
         )}
-        <RichTextEditor.Content />
+        <div style={{ position: 'relative' }}>
+          <RichTextEditor.Content />
+          <Mentions editor={editor} people={people} keyRef={mentionKey} />
+        </div>
       </RichTextEditor>
       {!readOnly && (
         <Group justify="space-between" mt={4} gap="xs">
-          <Text size="xs" c="dimmed" role="status">{busy ? 'Mengunggah…' : 'Gambar bisa ditempel atau diseret ke sini.'}</Text>
+          <Text size="xs" c="dimmed" role="status">{busy ? 'Mengunggah…' : 'Ketik @ untuk menyebut orang, atau tempel gambar.'}</Text>
           <Button {...modeButton} leftSection={<IconMarkdown size={14} />} onClick={onRaw}>Markdown</Button>
         </Group>
       )}
