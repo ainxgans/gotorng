@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -53,7 +54,7 @@ func TestBoardCRUD(t *testing.T) {
 	}
 
 	members := fmt.Sprintf(`"members":[{"id":%d,"name":"ani"},{"id":%d,"name":"zaki"}]`, mem.ID, owner.ID)
-	want := fmt.Sprintf(`{"id":%d,"name":"Sprint","workspaceId":%d,"workspaceName":"Tim","role":"member",%s,"lists":[]}`, b.ID, ws, members)
+	want := fmt.Sprintf(`{"id":%d,"name":"Sprint","workspaceId":%d,"workspaceName":"Tim","role":"member",%s,"labels":[],"lists":[]}`, b.ID, ws, members)
 	if got := getJSON(t, mem, "GET", boardPath(b.ID), nil, 200); got != want {
 		t.Errorf("board kosong = %s, mau %s", got, want)
 	}
@@ -69,7 +70,8 @@ func TestBoardCRUD(t *testing.T) {
 	done := ta.list(mem, b.ID, "Done")
 
 	c1, c2 := ta.insertCard(l.ID, "satu"), ta.insertCard(l.ID, "dua")
-	if _, err := ta.db.Exec(context.Background(), `UPDATE cards SET assignee_id = $2, due_date = '2027-01-05' WHERE id = $1`, c2, mem.ID); err != nil {
+	if _, err := ta.db.Exec(context.Background(), `WITH x AS (INSERT INTO card_assignees VALUES ($1, $2))
+		UPDATE cards SET due_date = '2027-01-05' WHERE id = $1`, c2, mem.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ta.db.Exec(context.Background(), `UPDATE cards SET position = 1 - position WHERE list_id = $1`, l.ID); err != nil {
@@ -78,9 +80,11 @@ func TestBoardCRUD(t *testing.T) {
 	expect(t, mem, "PATCH", boardPath(b.ID), map[string]string{"name": "Rilis"}, 204)
 	expect(t, mem, "PATCH", listPath(l.ID), map[string]string{"name": "Antre"}, 204)
 
-	want = fmt.Sprintf(`{"id":%d,"name":"Rilis","workspaceId":%d,"workspaceName":"Tim","role":"owner",%s,"lists":[`+
-		`{"id":%d,"name":"Antre","cards":[{"id":%d,"title":"dua","assigneeId":%d,"dueDate":"2027-01-05","commentCount":0,"hasDescription":false},`+
-		`{"id":%d,"title":"satu","assigneeId":null,"dueDate":null,"commentCount":0,"hasDescription":false}]},`+
+	want = fmt.Sprintf(`{"id":%d,"name":"Rilis","workspaceId":%d,"workspaceName":"Tim","role":"owner",%s,"labels":[],"lists":[`+
+		`{"id":%d,"name":"Antre","cards":[{"id":%d,"title":"dua","assigneeIds":[%d],"labelIds":[],"priority":null,"startDate":null,"dueDate":"2027-01-05",`+
+		`"coverId":null,"commentCount":0,"attachmentCount":0,"checkDone":0,"checkTotal":0,"hasDescription":false},`+
+		`{"id":%d,"title":"satu","assigneeIds":[],"labelIds":[],"priority":null,"startDate":null,"dueDate":null,`+
+		`"coverId":null,"commentCount":0,"attachmentCount":0,"checkDone":0,"checkTotal":0,"hasDescription":false}]},`+
 		`{"id":%d,"name":"Done","cards":[]}]}`, b.ID, ws, members, l.ID, c2, mem.ID, c1, done)
 	if got := getJSON(t, owner, "GET", boardPath(b.ID), nil, 200); got != want {
 		t.Errorf("board = %s\nmau %s", got, want)
@@ -341,10 +345,10 @@ func TestBoardCardSummary(t *testing.T) {
 		t.Fatalf("GET board: %d", code)
 	}
 	want := []boardCard{
-		{ID: plain, Title: "polos"},
-		{ID: busy, Title: "ramai", CommentCount: 2, HasDescription: true},
+		{ID: plain, Title: "polos", AssigneeIDs: []int64{}, LabelIDs: []int64{}},
+		{ID: busy, Title: "ramai", AssigneeIDs: []int64{}, LabelIDs: []int64{}, CommentCount: 2, HasDescription: true},
 	}
-	if len(v.Lists) != 1 || !slices.Equal(v.Lists[0].Cards, want) {
+	if len(v.Lists) != 1 || !reflect.DeepEqual(v.Lists[0].Cards, want) {
 		t.Errorf("lists = %+v, mau cards %+v", v.Lists, want)
 	}
 }

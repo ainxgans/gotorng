@@ -15,6 +15,7 @@ type comment struct {
 	UserName  string    `json:"userName"`
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"createdAt"`
+	Edited    bool      `json:"edited"`
 }
 
 func commentAccess(ctx context.Context, q querier, id, userID int64) (access, error) {
@@ -23,7 +24,7 @@ func commentAccess(ctx context.Context, q querier, id, userID int64) (access, er
 }
 
 func loadComments(ctx context.Context, tx pgx.Tx, cardID int64) ([]comment, error) {
-	rows, err := tx.Query(ctx, `SELECT co.id, co.user_id, u.name, co.body, co.created_at FROM comments co
+	rows, err := tx.Query(ctx, `SELECT co.id, co.user_id, u.name, co.body, co.created_at, co.edited_at IS NOT NULL FROM comments co
 		JOIN users u ON u.id = co.user_id WHERE co.card_id = $1 ORDER BY co.id`, cardID)
 	if err != nil {
 		return nil, err
@@ -62,6 +63,43 @@ func (a *App) createComment(w http.ResponseWriter, r *http.Request, u User) erro
 		return err
 	}
 	return writeJSON(w, http.StatusCreated, c)
+}
+
+// updateComment hanya untuk penulisnya; owner boleh menghapus, tapi tidak mengubah kata orang lain.
+func (a *App) updateComment(w http.ResponseWriter, r *http.Request, u User) error {
+	id, acc, err := a.pathAccess(r, u, commentAccess)
+	if err != nil {
+		return err
+	}
+	var in struct{ Body string }
+	if err := readJSON(w, r, &in); err != nil {
+		return err
+	}
+	body, err := cleanBlock(in.Body, "Komentar", 1, 10000)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c := comment{ID: id, UserID: u.ID, UserName: u.Name, Body: body, Edited: true}
+	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
+		var author int64
+		err := tx.QueryRow(ctx, `SELECT user_id FROM comments WHERE id = $1`, id).Scan(&author)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if author != u.ID {
+			return apiError{http.StatusForbidden, "Hanya penulisnya yang boleh mengubah komentar"}
+		}
+		return tx.QueryRow(ctx, `UPDATE comments SET body = $2, edited_at = now() WHERE id = $1 RETURNING created_at`, id, body).
+			Scan(&c.CreatedAt)
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, c)
 }
 
 func (a *App) deleteComment(w http.ResponseWriter, r *http.Request, u User) error {

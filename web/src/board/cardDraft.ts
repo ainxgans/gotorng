@@ -1,6 +1,6 @@
 import type { Card } from '../types'
 
-export type CardFields = Pick<Card, 'title' | 'description' | 'assigneeId' | 'dueDate'>
+export type CardFields = Pick<Card, 'title' | 'description' | 'priority' | 'startDate' | 'dueDate'>
 export type Field = keyof CardFields
 // base dan version mencatat apa yang dilihat pengguna saat mulai mengubah field itu.
 export type Draft<K extends Field> = { value: CardFields[K]; base: CardFields[K]; version: number }
@@ -38,9 +38,9 @@ export function rebase(drafts: Drafts, card: Card, field: Field): Drafts {
 
 /** Body PATCH: card server apa adanya, hanya `field` yang diambil dari draft. */
 export function patchBody(card: Card, drafts: Drafts, field: Field) {
-  const { title, description, assigneeId, dueDate } = card
+  const { title, description, priority, startDate, dueDate } = card
   const draft = drafts[field]!
-  return { title, description, assigneeId, dueDate, version: draft.version, [field]: draft.value }
+  return { title, description, priority, startDate, dueDate, version: draft.version, [field]: draft.value }
 }
 
 /**

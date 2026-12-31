@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -42,17 +41,17 @@ func (ta *testApp) card(ws, assignee int64) (id int64) {
 	ta.t.Helper()
 	ta.scan(&id, `WITH b AS (INSERT INTO boards (workspace_id, name) VALUES ($1, 'B') RETURNING id),
 		l AS (INSERT INTO lists (board_id, name, position) SELECT id, 'L', 0 FROM b RETURNING id)
-		INSERT INTO cards (list_id, title, assignee_id, position) SELECT id, 'C', $2, 0 FROM l RETURNING id`, ws, assignee)
+		INSERT INTO cards (list_id, title, position) SELECT id, 'C', 0 FROM l RETURNING id`, ws)
+	if _, err := ta.db.Exec(context.Background(), `INSERT INTO card_assignees VALUES ($1, $2)`, id, assignee); err != nil {
+		ta.t.Fatal(err)
+	}
 	return id
 }
 
-func (ta *testApp) assignee(card int64) (assignee *int64, version int) {
+func (ta *testApp) assignees(card int64) (ids []int64) {
 	ta.t.Helper()
-	err := ta.db.QueryRow(context.Background(), `SELECT assignee_id, version FROM cards WHERE id = $1`, card).Scan(&assignee, &version)
-	if err != nil {
-		ta.t.Fatal(err)
-	}
-	return assignee, version
+	ta.scan(&ids, `SELECT ARRAY(SELECT user_id FROM card_assignees WHERE card_id = $1 ORDER BY user_id)`, card)
+	return ids
 }
 
 func expect(t *testing.T, c *testClient, method, path string, body any, want int) {
@@ -288,13 +287,13 @@ func TestRemoveUnassigns(t *testing.T) {
 	expect(t, ani, "DELETE", memberPath(ws, budi.ID), nil, 204)
 
 	for _, id := range []int64{mine, mine2} {
-		if a, v := ta.assignee(id); a != nil || v != 2 {
-			t.Errorf("card %d: assignee %v, version %d", id, a, v)
+		if got := ta.assignees(id); len(got) != 0 {
+			t.Errorf("card %d: assignee %v", id, got)
 		}
 	}
 	for id, want := range map[int64]int64{owners: ani.ID, elsewhere: budi.ID} {
-		if a, v := ta.assignee(id); !reflect.DeepEqual(a, &want) || v != 1 {
-			t.Errorf("card %d ikut berubah: assignee %v, version %d", id, a, v)
+		if got := ta.assignees(id); !slices.Equal(got, []int64{want}) {
+			t.Errorf("card %d ikut berubah: assignee %v", id, got)
 		}
 	}
 }

@@ -16,6 +16,7 @@ import { LoadError, Message, PageSkeleton, RouteBoundary } from './ui'
 const Auth = lazyPage(() => import('./pages/Auth'))
 const Board = lazyPage(() => import('./pages/Board'))
 const Home = lazyPage(() => import('./pages/Home'))
+const Mine = lazyPage(() => import('./pages/Mine'))
 const Shell = lazyPage(() => import('./Shell'))
 const Invite = lazyPage(() => import('./pages/Invite'))
 const Workspace = lazyPage(() => import('./pages/Workspace'))
@@ -49,6 +50,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/daftar" element={<Auth key="daftar" mode="daftar" />} />
     <Route element={<RequireAuth><Shell /></RequireAuth>}>
       <Route path="/" element={<Home />} />
+      <Route path="/tugas" element={<Mine />} />
       <Route path="/w/:id" element={<Workspace />} />
       <Route path="/b/:id" element={<Board />}>
         <Route path="c/:cardId" element={null} />

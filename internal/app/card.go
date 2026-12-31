@@ -21,8 +21,11 @@ type Card struct {
 	ListID      int64   `json:"listId"`
 	Title       string  `json:"title"`
 	Description string  `json:"description"`
-	AssigneeID  *int64  `json:"assigneeId"`
+	Priority    *int    `json:"priority"`
+	StartDate   *string `json:"startDate"`
 	DueDate     *string `json:"dueDate"`
+	CoverID     *int64  `json:"coverId"`
+	Archived    bool    `json:"archived"`
 	Version     int     `json:"version"`
 }
 
@@ -35,9 +38,13 @@ type cardActivity struct {
 }
 
 type cardDetail struct {
-	Card       Card           `json:"card"`
-	Comments   []comment      `json:"comments"`
-	Activities []cardActivity `json:"activities"`
+	Card        Card           `json:"card"`
+	AssigneeIDs []int64        `json:"assigneeIds"`
+	LabelIDs    []int64        `json:"labelIds"`
+	Checklist   []checkItem    `json:"checklist"`
+	Attachments []attachment   `json:"attachments"`
+	Comments    []comment      `json:"comments"`
+	Activities  []cardActivity `json:"activities"`
 }
 
 // optional membedakan field yang tidak dikirim dari yang dikirim null.
@@ -57,9 +64,9 @@ func samePtr[T comparable](a, b *T) bool {
 
 func loadCard(ctx context.Context, q querier, id int64) (Card, error) {
 	var c Card
-	err := q.QueryRow(ctx, `SELECT c.id, l.board_id, c.list_id, c.title, c.description, c.assignee_id,
-		to_char(c.due_date, 'YYYY-MM-DD'), c.version FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, id).
-		Scan(&c.ID, &c.BoardID, &c.ListID, &c.Title, &c.Description, &c.AssigneeID, &c.DueDate, &c.Version)
+	err := q.QueryRow(ctx, `SELECT c.id, l.board_id, c.list_id, c.title, c.description, c.priority,
+		to_char(c.start_date, 'YYYY-MM-DD'), to_char(c.due_date, 'YYYY-MM-DD'), c.cover_id, c.archived_at IS NOT NULL, c.version FROM cards c JOIN lists l ON l.id = c.list_id WHERE c.id = $1`, id).
+		Scan(&c.ID, &c.BoardID, &c.ListID, &c.Title, &c.Description, &c.Priority, &c.StartDate, &c.DueDate, &c.CoverID, &c.Archived, &c.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, errNotFound
 	}
@@ -137,10 +144,24 @@ func (a *App) loadCardDetail(ctx context.Context, id, userID int64) (cardDetail,
 	if d.Card, err = loadCard(ctx, tx, id); err != nil {
 		return d, err
 	}
+	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT user_id FROM card_assignees WHERE card_id = $1 ORDER BY user_id),
+		ARRAY(SELECT label_id FROM card_labels WHERE card_id = $1 ORDER BY label_id)`, id).Scan(&d.AssigneeIDs, &d.LabelIDs); err != nil {
+		return d, err
+	}
+	rows, err := tx.Query(ctx, `SELECT id, text, done FROM checklist_items WHERE card_id = $1 ORDER BY id`, id)
+	if err != nil {
+		return d, err
+	}
+	if d.Checklist, err = pgx.CollectRows(rows, pgx.RowToStructByPos[checkItem]); err != nil {
+		return d, err
+	}
+	if d.Attachments, err = loadAttachments(ctx, tx, id); err != nil {
+		return d, err
+	}
 	if d.Comments, err = loadComments(ctx, tx, id); err != nil {
 		return d, err
 	}
-	rows, err := tx.Query(ctx, `SELECT a.id, a.kind, a.data, u.name, a.created_at FROM activities a
+	rows, err = tx.Query(ctx, `SELECT a.id, a.kind, a.data, u.name, a.created_at FROM activities a
 		JOIN users u ON u.id = a.user_id WHERE a.card_id = $1
 		ORDER BY a.id DESC LIMIT $2`, id, activityLimit)
 	if err != nil {
@@ -156,7 +177,8 @@ type cardEdit struct {
 	Version     *int             `json:"version"`
 	Title       *string          `json:"title"`
 	Description *string          `json:"description"`
-	AssigneeID  optional[int64]  `json:"assigneeId"`
+	Priority    optional[int]    `json:"priority"`
+	StartDate   optional[string] `json:"startDate"`
 	DueDate     optional[string] `json:"dueDate"`
 }
 
@@ -165,8 +187,8 @@ func readCardEdit(w http.ResponseWriter, r *http.Request) (cardEdit, error) {
 	if err := readJSON(w, r, &in); err != nil {
 		return in, err
 	}
-	if in.Version == nil || in.Title == nil || in.Description == nil || !in.AssigneeID.Set || !in.DueDate.Set {
-		return in, apiError{http.StatusBadRequest, "version, title, description, assigneeId, dan dueDate wajib dikirim"}
+	if in.Version == nil || in.Title == nil || in.Description == nil || !in.Priority.Set || !in.StartDate.Set || !in.DueDate.Set {
+		return in, apiError{http.StatusBadRequest, "version, title, description, priority, startDate, dan dueDate wajib dikirim"}
 	}
 	title, err := cleanText(*in.Title, "Judul", 1, 200)
 	if err != nil {
@@ -177,10 +199,19 @@ func readCardEdit(w http.ResponseWriter, r *http.Request) (cardEdit, error) {
 		return in, err
 	}
 	in.Title, in.Description = &title, &desc
-	if d := in.DueDate.Value; d != nil {
-		if !validDate(*d) {
-			return in, apiError{http.StatusBadRequest, "Deadline tidak valid"}
-		}
+	if p := in.Priority.Value; p != nil && (*p < 1 || *p > 4) {
+		return in, apiError{http.StatusBadRequest, "Prioritas tidak valid"}
+	}
+	start, due := in.StartDate.Value, in.DueDate.Value
+	if start != nil && !validDate(*start) {
+		return in, apiError{http.StatusBadRequest, "Tanggal mulai tidak valid"}
+	}
+	if due != nil && !validDate(*due) {
+		return in, apiError{http.StatusBadRequest, "Deadline tidak valid"}
+	}
+	// Format YYYY-MM-DD bisa dibandingkan sebagai teks.
+	if start != nil && due != nil && *start > *due {
+		return in, apiError{http.StatusBadRequest, "Tanggal mulai tidak boleh setelah deadline"}
 	}
 	return in, nil
 }
@@ -204,18 +235,7 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 		if c.Version != *in.Version {
 			return errStaleCard
 		}
-		assignee, due := in.AssigneeID.Value, in.DueDate.Value
-		if assignee != nil {
-			var one int
-			err := tx.QueryRow(ctx, `SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE`,
-				acc.WorkspaceID, *assignee).Scan(&one)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return apiError{http.StatusBadRequest, "Penanggung jawab bukan anggota workspace"}
-			}
-			if err != nil {
-				return err
-			}
-		}
+		priority, start, due := in.Priority.Value, in.StartDate.Value, in.DueDate.Value
 		fields := []string{}
 		for _, f := range []struct {
 			name    string
@@ -223,16 +243,17 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 		}{
 			{"title", c.Title != *in.Title},
 			{"description", c.Description != *in.Description},
-			{"assigneeId", !samePtr(c.AssigneeID, assignee)},
+			{"priority", !samePtr(c.Priority, priority)},
+			{"startDate", !samePtr(c.StartDate, start)},
 			{"dueDate", !samePtr(c.DueDate, due)},
 		} {
 			if f.changed {
 				fields = append(fields, f.name)
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE cards SET title = $3, description = $4, assignee_id = $5, due_date = $6,
+		tag, err := tx.Exec(ctx, `UPDATE cards SET title = $3, description = $4, priority = $5, start_date = $6, due_date = $7,
 			version = version + 1 WHERE id = $1 AND version = $2`,
-			id, c.Version, *in.Title, *in.Description, assignee, due)
+			id, c.Version, *in.Title, *in.Description, priority, start, due)
 		if err != nil {
 			return err
 		}
@@ -242,7 +263,7 @@ func (a *App) updateCard(w http.ResponseWriter, r *http.Request, u User) error {
 			}
 			return errStaleCard
 		}
-		c.Title, c.Description, c.AssigneeID, c.DueDate = *in.Title, *in.Description, assignee, due
+		c.Title, c.Description, c.Priority, c.StartDate, c.DueDate = *in.Title, *in.Description, priority, start, due
 		c.Version++
 		if len(fields) == 0 {
 			return nil
@@ -327,9 +348,14 @@ func (a *App) deleteCard(w http.ResponseWriter, r *http.Request, u User) error {
 		return err
 	}
 	ctx := r.Context()
+	var files []string
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
+		var err error
+		if files, err = fileKeys(ctx, tx, "c.id", id); err != nil {
+			return err
+		}
 		var title string
-		err := tx.QueryRow(ctx, `DELETE FROM cards WHERE id = $1 RETURNING title`, id).Scan(&title)
+		err = tx.QueryRow(ctx, `DELETE FROM cards WHERE id = $1 RETURNING title`, id).Scan(&title)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
@@ -341,6 +367,7 @@ func (a *App) deleteCard(w http.ResponseWriter, r *http.Request, u User) error {
 	if err != nil {
 		return err
 	}
+	a.removeFiles(files)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

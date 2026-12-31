@@ -1,7 +1,7 @@
 import type { Card } from '../types'
 import { discard, isDirty, settle, sync, type Draft, type Drafts, type Field } from './cardDraft'
 
-export type SaveKey = Field | 'comment'
+export type SaveKey = Field | 'comment' | 'edit' // edit: komentar lama yang sedang diubah
 
 export type FlowState = {
   drafts: Drafts
@@ -12,19 +12,21 @@ export type FlowState = {
   deleted: boolean
   left: boolean // card dihapus sendiri, drawer sedang ditutup
   comment: string
+  edit: { id: number; base: string; value: string } | null
 }
 
 export const emptyState: FlowState = {
-  drafts: {}, conflicts: [], errors: {}, pending: {}, failed: false, deleted: false, left: false, comment: '',
+  drafts: {}, conflicts: [], errors: {}, pending: {}, failed: false, deleted: false, left: false, comment: '', edit: null,
 }
 
 type Change = Partial<FlowState>
 
 export const saving = (s: FlowState) => Object.values(s.pending).reduce((sum, n) => sum + n, 0)
-export const unsaved = (s: FlowState) => isDirty(s.drafts) || s.comment.trim() !== ''
-/** Ada ketikan yang akan hilang; pilihan penanggung jawab dan deadline tidak dihitung. */
+const typed = (s: FlowState) => s.comment.trim() !== '' || (s.edit !== null && s.edit.value !== s.edit.base)
+export const unsaved = (s: FlowState) => isDirty(s.drafts) || typed(s)
+/** Ada ketikan yang akan hilang; pilihan prioritas dan tanggal tidak dihitung. */
 export const holdsText = (s: FlowState) =>
-  s.comment.trim() !== '' || [s.drafts.title, s.drafts.description].some((d) => d && d.value !== d.base)
+  typed(s) || [s.drafts.title, s.drafts.description].some((d) => d && d.value !== d.base)
 
 export const begin = (s: FlowState, key: SaveKey): Change => ({ pending: { ...s.pending, [key]: (s.pending[key] ?? 0) + 1 } })
 export const end = (s: FlowState, key: SaveKey): Change => ({ pending: { ...s.pending, [key]: (s.pending[key] ?? 1) - 1 } })
@@ -73,10 +75,11 @@ export function onConflict(s: FlowState, field: Field, sent: Draft<Field>, curre
 export const onDeleted = (): Change => ({ deleted: true, failed: true })
 
 export function onFailure(s: FlowState, key: SaveKey, message: string): Change {
-  if (key !== 'comment' && !s.drafts[key]) return {}
   const errors = { ...s.errors, [key]: message }
+  if (key === 'comment' || key === 'edit') return { errors, failed: true }
+  if (!s.drafts[key]) return {}
   // Pilihan dikembalikan ke nilai server; teks dibiarkan supaya tidak hilang.
-  const drafts = key === 'assigneeId' || key === 'dueDate' ? discard(s.drafts, key) : s.drafts
+  const drafts = key === 'title' || key === 'description' ? s.drafts : discard(s.drafts, key)
   return { drafts, errors, failed: true }
 }
 

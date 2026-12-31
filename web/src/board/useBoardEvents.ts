@@ -36,7 +36,7 @@ export function useBoardEvents(boardId: number): { online: OnlineUser[]; connect
   const [connected, setConnected] = useState<boolean>() // undefined: sambungan pertama belum selesai
 
   useEffect(() => {
-    const refresh = makeRefreshers(client, [['board', boardId], ['card'], ['workspaces']])
+    const refresh = makeRefreshers(client, [['board', boardId], ['card'], ['archive', boardId], ['workspaces']])
     let source: EventSource
     let retry: number | undefined
     function connect() {

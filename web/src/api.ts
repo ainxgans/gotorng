@@ -20,8 +20,9 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   try {
     res = await fetch(path, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      // File dikirim apa adanya, sisanya JSON.
+      headers: body === undefined || body instanceof Blob ? undefined : { 'Content-Type': 'application/json' },
+      body: body instanceof Blob ? body : JSON.stringify(body),
     })
   } catch {
     throw new ApiError(0, 'Tidak bisa menghubungi server. Periksa koneksi lalu coba lagi.')

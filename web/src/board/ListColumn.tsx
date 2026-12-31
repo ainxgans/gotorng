@@ -1,50 +1,85 @@
-import { ActionIcon, Badge, Box, Group, Menu, Paper, Stack, Text, TextInput, Title, Tooltip, VisuallyHidden } from '@mantine/core'
+import { ActionIcon, Avatar, Badge, Box, Group, Menu, Paper, Stack, Text, TextInput, Title, Tooltip, VisuallyHidden } from '@mantine/core'
 import { useReducedMotion } from '@mantine/hooks'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { IconAlignLeft, IconCalendarEvent, IconDots, IconMessageCircle, IconPencil, IconPlus, IconTrash, IconUserPlus } from '@tabler/icons-react'
+import { IconAlignLeft, IconArchive, IconCalendarEvent, IconDots, IconFlag, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTrash, IconUserPlus } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Person } from '../Person'
-import type { BoardCard, BoardList } from '../types'
+import type { BoardCard, BoardList, Label } from '../types'
 import { dueLabel } from './due'
+import { LabelBadge } from './LabelBadge'
+import { priorityOf } from './props'
 
 const dueColor = { late: 'red', today: 'orange', normal: 'gray' }
 const dueClass = { late: undefined, today: 'today', normal: 'quiet' }
 
 type Names = Map<number, string>
 
-export function CardFace({ card, done, today, names, lifted, flash }: { card: BoardCard; done: boolean; today: string; names: Names; lifted?: boolean; flash?: boolean }) {
+type Labels = Map<number, Label>
+
+const dayText = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+export function CardFace({ card, done, today, names, labels, lifted, flash }: { card: BoardCard; done: boolean; today: string; names: Names; labels: Labels; lifted?: boolean; flash?: boolean }) {
   const due = !done && card.dueDate ? dueLabel(card.dueDate, today) : null
-  const hasMeta = !done || card.assigneeId !== null || card.hasDescription || card.commentCount > 0
+  // Tanggal mulai hanya berguna sebelum card dimulai.
+  const start = !done && !due && card.startDate && card.startDate > today ? card.startDate : null
+  const priority = done ? undefined : priorityOf(card.priority)
+  const own = card.labelIds.flatMap((id) => labels.get(id) ?? [])
+  const people = card.assigneeIds
+  const hasMeta = !done || people.length > 0 || card.hasDescription || card.commentCount > 0 || card.attachmentCount > 0 || card.checkTotal > 0
   return (
-    <Paper className="card" data-lifted={lifted || undefined} data-flash={flash || undefined} data-late={due?.tone === 'late' || undefined} p="sm">
-      <Text fw={600} size="sm" lh={1.35} c={done ? 'dimmed' : undefined}>{card.title}</Text>
-      {hasMeta && (
-        <Group gap={8} mt={10} mih={26} wrap="nowrap" className="cardmeta">
-          {due && (
-            <Badge className={dueClass[due.tone]} variant="light" color={dueColor[due.tone]} radius="sm" tt="none" fw={600} leftSection={<IconCalendarEvent size={13} aria-hidden="true" />}>
-              {due.text}
-            </Badge>
-          )}
-          {card.hasDescription && <IconAlignLeft size={15} className="meta" role="img" aria-label="Ada deskripsi" />}
-          {card.commentCount > 0 && (
-            <Group gap={3} wrap="nowrap" className="meta">
-              <IconMessageCircle size={15} aria-hidden="true" />
-              <Text size="xs">{card.commentCount}<VisuallyHidden> komentar</VisuallyHidden></Text>
+    <Paper className="card" data-lifted={lifted || undefined} data-flash={flash || undefined} data-late={due?.tone === 'late' || undefined}>
+      {/* ponytail: gambar asli, bukan thumbnail; buat versi kecil di server kalau board terasa berat. */}
+      {card.coverId !== null && <img className="cover" src={`/api/files/${card.coverId}`} alt="" loading="lazy" draggable={false} />}
+      <Box p="sm">
+        {own.length > 0 && <Group gap={4} mb={6}>{own.map((l) => <LabelBadge key={l.id} label={l} />)}</Group>}
+        <Text fw={600} size="sm" lh={1.35} c={done ? 'dimmed' : undefined}>{card.title}</Text>
+        {hasMeta && (
+          <Group gap={8} mt={10} mih={26} wrap="nowrap" align="flex-end">
+            <Group gap="6px 8px" mih={26} className="cardmeta">
+              {priority && (
+                <Badge variant="light" color={priority.color} c="var(--mantine-color-text)" radius="sm" tt="none" fw={600} leftSection={<IconFlag size={13} aria-hidden="true" />}>
+                  <VisuallyHidden>Prioritas </VisuallyHidden>{priority.label}
+                </Badge>
+              )}
+              {due && (
+                <Badge className={dueClass[due.tone]} variant="light" color={dueColor[due.tone]} radius="sm" tt="none" fw={600} leftSection={<IconCalendarEvent size={13} aria-hidden="true" />}>
+                  {due.text}
+                </Badge>
+              )}
+              {start && <Text size="xs" className="meta">Mulai {dayText.format(new Date(start))}</Text>}
+              {card.hasDescription && <IconAlignLeft size={15} className="meta" role="img" aria-label="Ada deskripsi" />}
+              {card.checkTotal > 0 && <Count icon={IconListCheck} text={`${card.checkDone}/${card.checkTotal}`} label="checklist selesai" />}
+              {card.attachmentCount > 0 && <Count icon={IconPaperclip} text={card.attachmentCount} label="lampiran" />}
+              {card.commentCount > 0 && <Count icon={IconMessageCircle} text={card.commentCount} label="komentar" />}
             </Group>
-          )}
-          <Box ml="auto">
-            {card.assigneeId !== null ? (
-              <Person id={card.assigneeId} name={names.get(card.assigneeId) ?? 'Anggota'} />
-            ) : !done && (
-              <Tooltip label="Belum ada penanggung jawab">
-                <span className="nobody" role="img" aria-label="Belum ada penanggung jawab"><IconUserPlus size={14} aria-hidden="true" /></span>
-              </Tooltip>
-            )}
-          </Box>
-        </Group>
-      )}
+            <Box ml="auto" flex="none">
+              {people.length > 0 ? (
+                <Avatar.Group spacing={6}>
+                  {people.slice(0, people.length > 3 ? 2 : 3).map((id) => <Person key={id} id={id} name={names.get(id) ?? 'Anggota'} />)}
+                  {people.length > 3 && (
+                    <Avatar size={26} radius={7} role="img" aria-label={`dan ${people.length - 2} orang lagi`}>+{people.length - 2}</Avatar>
+                  )}
+                </Avatar.Group>
+              ) : !done && (
+                <Tooltip label="Belum ada penanggung jawab">
+                  <span className="nobody" role="img" aria-label="Belum ada penanggung jawab"><IconUserPlus size={14} aria-hidden="true" /></span>
+                </Tooltip>
+              )}
+            </Box>
+          </Group>
+        )}
+      </Box>
     </Paper>
+  )
+}
+
+function Count({ icon: Icon, text, label }: { icon: typeof IconPlus; text: string | number; label: string }) {
+  return (
+    <Group gap={3} wrap="nowrap" className="meta">
+      <Icon size={15} aria-hidden="true" />
+      <Text size="xs">{text}<VisuallyHidden> {label}</VisuallyHidden></Text>
+    </Group>
   )
 }
 
@@ -83,19 +118,21 @@ export function QuickAdd({ label, placeholder, maxLength, onAdd, onClose }: {
   )
 }
 
-export function ListColumn({ list, cards, color, done, today, names, dragging, holding, highlighted, onOpen, onAdd, onRename, onDelete }: {
+export function ListColumn({ list, cards, color, done, today, names, labels, dragging, holding, highlighted, onOpen, onAdd, onRename, onArchive, onDelete }: {
   list: BoardList
   cards: BoardCard[] // yang lolos saringan
   color: string
   done: boolean
   today: string
   names: Names
+  labels: Labels
   dragging: 'card' | 'list' | null
   holding: boolean // card yang sedang diseret ada di list ini
   highlighted: ReadonlySet<number>
   onOpen: (cardId: number) => void
   onAdd: (title: string) => Promise<unknown>
   onRename: () => void
+  onArchive: () => void
   onDelete: () => void
 }) {
   const reduce = useReducedMotion()
@@ -127,7 +164,10 @@ export function ListColumn({ list, cards, color, done, today, names, dragging, h
             {list.cards.length === 0 ? (
               <Menu.Item color="red" leftSection={<IconTrash size={15} />} onClick={onDelete}>Hapus list</Menu.Item>
             ) : (
-              <Menu.Label>Kosongkan list untuk menghapusnya</Menu.Label>
+              <>
+                <Menu.Item leftSection={<IconArchive size={15} />} onClick={onArchive}>Arsipkan semua card</Menu.Item>
+                <Menu.Label>Kosongkan list untuk menghapusnya</Menu.Label>
+              </>
             )}
           </Menu.Dropdown>
         </Menu>
@@ -135,7 +175,7 @@ export function ListColumn({ list, cards, color, done, today, names, dragging, h
       <SortableContext items={cards.map((c) => `c${c.id}`)} strategy={verticalListSortingStrategy}>
         <Stack gap={8} className="cards">
           {cards.map((card) => (
-            <SortableCard key={card.id} card={card} flash={highlighted.has(card.id)} done={done} today={today} names={names} listDragging={dragging === 'list'} onOpen={onOpen} />
+            <SortableCard key={card.id} card={card} flash={highlighted.has(card.id)} done={done} today={today} names={names} labels={labels} listDragging={dragging === 'list'} onOpen={onOpen} />
           ))}
           {cards.length === 0 && !adding && (
             <Text size="sm" c="dimmed" ta="center" className="emptylane">
@@ -157,12 +197,13 @@ export function ListColumn({ list, cards, color, done, today, names, dragging, h
   )
 }
 
-function SortableCard({ card, flash, done, today, names, listDragging, onOpen }: {
+function SortableCard({ card, flash, done, today, names, labels, listDragging, onOpen }: {
   card: BoardCard
   flash: boolean
   done: boolean
   today: string
   names: Names
+  labels: Labels
   listDragging: boolean
   onOpen: (cardId: number) => void
 }) {
@@ -192,7 +233,7 @@ function SortableCard({ card, flash, done, today, names, listDragging, onOpen }:
         opacity: s.isDragging ? 0.35 : 1,
       }}
     >
-      <CardFace card={card} done={done} today={today} names={names} flash={flash} />
+      <CardFace card={card} done={done} today={today} names={names} labels={labels} flash={flash} />
     </div>
   )
 }
