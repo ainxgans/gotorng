@@ -1,7 +1,4 @@
-import {
-  ActionIcon, Button, Checkbox, ColorSwatch, FileButton, Group, Image, Menu, Modal, Popover, Progress, SimpleGrid, Stack, Text,
-  TextInput, UnstyledButton,
-} from '@mantine/core'
+import { ActionIcon, Button, Checkbox, ColorSwatch, FileButton, Group, Image, Input, Menu, Modal, Popover, Progress, SimpleGrid, Stack, Text, TextInput, UnstyledButton } from '@mantine/core'
 import { useMutation } from '@tanstack/react-query'
 import { IconCheck, IconDots, IconDownload, IconFile, IconPaperclip, IconPencil, IconPhoto, IconPlus, IconTag, IconTrash, IconX } from '@tabler/icons-react'
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
@@ -72,7 +69,7 @@ function CheckRow({ item, readOnly, onPatch, onDelete }: { item: CheckItem; read
   }
   return (
     <Group className="checkrow" gap="xs" wrap="nowrap">
-      <Checkbox checked={item.done} disabled={readOnly} aria-label={item.text} onChange={(e) => onPatch({ done: e.currentTarget.checked })} />
+      <Checkbox size="md" checked={item.done} disabled={readOnly} aria-label={item.text} onChange={(e) => onPatch({ done: e.currentTarget.checked })} />
       <TextInput
         variant="unstyled"
         size="sm"
@@ -208,7 +205,7 @@ export function LabelPicker({ boardId, labels, picked, onToggle, onChanged, onNe
 
   return (
     <div>
-      <Text size="sm" fw={500} mb={3}>Label</Text>
+      <Input.Label labelElement="div">Label</Input.Label>
       <Popover opened={opened} onChange={setOpened} onClose={() => setForm(undefined)} withinPortal={false} width={270} position="bottom-start" trapFocus shadow="md">
         <Popover.Target>
           <UnstyledButton className="labelbox" aria-label={`Label: ${own.map((l) => l.name).join(', ') || 'belum ada'}`} onClick={() => setOpened(!opened)}>

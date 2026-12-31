@@ -82,7 +82,7 @@ function InviteLink({ ws, token }: { ws: WorkspaceDetail; token: string }) {
         </Group>
         <VisuallyHidden role="status">{copy.copied && 'Link disalin.'}</VisuallyHidden>
         {copy.error && <Alert color="red" role="alert">Link tidak bisa disalin otomatis. Pilih teks link di atas lalu salin manual.</Alert>}
-        <Alert color="yellow" role="note">Ganti link kalau link lama tersebar ke orang yang salah. Link lama langsung mati.</Alert>
+        <Text size="sm" c="dimmed">Ganti link kalau link lama tersebar ke orang yang salah. Link lama langsung mati.</Text>
         <Group>
           <ConfirmButton
             label="Ganti link"

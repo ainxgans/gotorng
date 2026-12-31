@@ -16,8 +16,9 @@ describe('dueLabel', () => {
     expect(dueLabel('2026-12-31', '2026-12-31')).toEqual({ text: 'Hari ini', tone: 'today' })
   })
 
-  it('menulis tanggal yang akan datang, dengan tahun kalau berbeda', () => {
+  it('menulis tanggal yang akan datang, dengan tahun kalau berbeda dan masih jauh', () => {
     expect(dueLabel('2027-01-02', '2027-01-01')).toEqual({ text: 'Sab, 2 Jan', tone: 'normal' })
-    expect(dueLabel('2027-01-02', '2026-12-31')).toEqual({ text: 'Sab, 2 Jan 2027', tone: 'normal' })
+    expect(dueLabel('2027-01-02', '2026-12-31')).toEqual({ text: 'Sab, 2 Jan', tone: 'normal' })
+    expect(dueLabel('2027-10-02', '2026-12-31')).toEqual({ text: 'Sab, 2 Okt 2027', tone: 'normal' })
   })
 })

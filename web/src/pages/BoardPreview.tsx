@@ -67,7 +67,7 @@ export default function BoardPreview() {
                 <Group gap={8} wrap="nowrap">
                   <span className="live" />
                   <Text size="sm" c="dimmed">3 online</Text>
-                  <Avatar.Group spacing={6}>{people.slice(0, 3).map((name, i) => <Person key={name} id={i + 1} name={name} size={32} />)}</Avatar.Group>
+                  <Avatar.Group spacing={2}>{people.slice(0, 3).map((name, i) => <Person key={name} id={i + 1} name={name} size={32} />)}</Avatar.Group>
                 </Group>
                 <Button leftSection={<IconUserPlus size={16} />}>Undang</Button>
               </Group>

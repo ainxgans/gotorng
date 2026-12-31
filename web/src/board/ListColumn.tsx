@@ -1,7 +1,7 @@
 import { ActionIcon, Avatar, Badge, Box, Group, Menu, Paper, Stack, Text, TextInput, Title, Tooltip, VisuallyHidden } from '@mantine/core'
 import { useReducedMotion } from '@mantine/hooks'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { IconAlignLeft, IconArchive, IconCalendarEvent, IconDots, IconFlag, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTrash, IconUserPlus } from '@tabler/icons-react'
+import { IconAlignLeft, IconArchive, IconCalendarEvent, IconDots, IconFlag, IconFlagFilled, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTrash, IconUserPlus } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Person } from '../Person'
@@ -38,9 +38,11 @@ export function CardFace({ card, done, today, names, labels, lifted, flash }: { 
           <Group gap={8} mt={10} mih={26} wrap="nowrap" align="flex-end">
             <Group gap="6px 8px" mih={26} className="cardmeta">
               {priority && (
-                <Badge variant="light" color={priority.color} c="var(--mantine-color-text)" radius="sm" tt="none" fw={600} leftSection={<IconFlag size={13} aria-hidden="true" />}>
-                  <VisuallyHidden>Prioritas </VisuallyHidden>{priority.label}
-                </Badge>
+                <Tooltip label={`Prioritas ${priority.label.toLowerCase()}`}>
+                  <span className="flag" role="img" aria-label={`Prioritas ${priority.label.toLowerCase()}`} style={{ '--l': `var(--mantine-color-${priority.color}-8)`, '--d': `var(--mantine-color-${priority.color}-4)` } as CSSProperties}>
+                    {priority.value > 2 ? <IconFlagFilled size={16} /> : <IconFlag size={16} />}
+                  </span>
+                </Tooltip>
               )}
               {due && (
                 <Badge className={dueClass[due.tone]} variant="light" color={dueColor[due.tone]} radius="sm" tt="none" fw={600} leftSection={<IconCalendarEvent size={13} aria-hidden="true" />}>
@@ -55,10 +57,10 @@ export function CardFace({ card, done, today, names, labels, lifted, flash }: { 
             </Group>
             <Box ml="auto" flex="none">
               {people.length > 0 ? (
-                <Avatar.Group spacing={6}>
+                <Avatar.Group spacing={2}>
                   {people.slice(0, people.length > 3 ? 2 : 3).map((id) => <Person key={id} id={id} name={names.get(id) ?? 'Anggota'} />)}
                   {people.length > 3 && (
-                    <Avatar size={26} radius={7} role="img" aria-label={`dan ${people.length - 2} orang lagi`}>+{people.length - 2}</Avatar>
+                    <Avatar size={26} radius={6} role="img" aria-label={`dan ${people.length - 2} orang lagi`}>+{people.length - 2}</Avatar>
                   )}
                 </Avatar.Group>
               ) : !done && (

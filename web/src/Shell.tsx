@@ -130,7 +130,7 @@ function Sidebar({ pathname, unread, onSearch }: { pathname: string; unread: num
           <Box key={w.id} mb="md">
             <Group justify="space-between" wrap="nowrap" px={12} mb={4}>
               <Text size="xs" fw={600} className="faint" truncate>{w.name}</Text>
-              <ActionIcon component={Link} to={`/w/${w.id}`} size="sm" variant="subtle" className="onDark" aria-label={`${membersLabel(w.role)} ${w.name}`}>
+              <ActionIcon component={Link} to={`/w/${w.id}`} size={28} variant="subtle" className="onDark" aria-label={`${membersLabel(w.role)} ${w.name}`}>
                 <IconSettings size={14} />
               </ActionIcon>
             </Group>

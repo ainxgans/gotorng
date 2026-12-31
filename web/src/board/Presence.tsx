@@ -6,7 +6,7 @@ function Faces({ users, max, size }: { users: OnlineUser[]; max: number; size: n
   const rest = users.slice(max)
   const names = rest.map((u) => u.name).join(', ')
   return (
-    <Avatar.Group spacing={6}>
+    <Avatar.Group spacing={2}>
       {users.slice(0, max).map((u) => <Person key={u.id} id={u.id} name={u.name} size={size} />)}
       {rest.length > 0 && (
         <Tooltip label={names} events={{ hover: true, focus: true, touch: true }}>
