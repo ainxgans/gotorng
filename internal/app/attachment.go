@@ -101,6 +101,17 @@ func fileKeys(ctx context.Context, tx pgx.Tx, where string, id int64) ([]string,
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// unusedFiles menyaring file yang tidak lagi dipakai lampiran mana pun; dipanggil setelah barisnya dihapus.
+// Salinan selalu di board yang sama, jadi kunci board cukup menjaga hasilnya tetap benar sampai commit.
+func unusedFiles(ctx context.Context, tx pgx.Tx, keys []string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT k FROM unnest($1::text[]) k
+		WHERE NOT EXISTS (SELECT 1 FROM attachments WHERE file_key = k)`, keys)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // createAttachment menerima isi file mentah sebagai body dan namanya di query ?name=.
 func (a *App) createAttachment(w http.ResponseWriter, r *http.Request, u User) error {
 	card, acc, err := a.pathAccess(r, u, cardAccess)
@@ -136,8 +147,9 @@ func (a *App) createAttachment(w http.ResponseWriter, r *http.Request, u User) e
 	f := attachment{Name: name, Mime: kind, Size: size, UserName: u.Name}
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
 		var used int64
-		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(f.size), 0)::bigint FROM attachments f JOIN cards c ON c.id = f.card_id
-			JOIN lists l ON l.id = c.list_id JOIN boards b ON b.id = l.board_id WHERE b.workspace_id = $1`,
+		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(size), 0)::bigint FROM (SELECT DISTINCT f.file_key, f.size
+			FROM attachments f JOIN cards c ON c.id = f.card_id JOIN lists l ON l.id = c.list_id
+			JOIN boards b ON b.id = l.board_id WHERE b.workspace_id = $1) used`,
 			acc.WorkspaceID).Scan(&used); err != nil {
 			return err
 		}
@@ -210,10 +222,10 @@ func (a *App) deleteAttachment(w http.ResponseWriter, r *http.Request, u User) e
 		return err
 	}
 	ctx := r.Context()
-	var key string
+	var files []string
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
 		var card int64
-		var name string
+		var name, key string
 		err := tx.QueryRow(ctx, `DELETE FROM attachments WHERE id = $1 RETURNING card_id, name, file_key`, id).
 			Scan(&card, &name, &key)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -222,12 +234,15 @@ func (a *App) deleteAttachment(w http.ResponseWriter, r *http.Request, u User) e
 		if err != nil {
 			return err
 		}
+		if files, err = unusedFiles(ctx, tx, []string{key}); err != nil {
+			return err
+		}
 		return logActivity(ctx, tx, acc.BoardID, &card, u.ID, "file_removed", map[string]any{"name": name})
 	})
 	if err != nil {
 		return err
 	}
-	a.removeFiles([]string{key})
+	a.removeFiles(files)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

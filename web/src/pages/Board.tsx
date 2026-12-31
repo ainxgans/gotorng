@@ -6,7 +6,7 @@ import {
   type Announcements, type CollisionDetection, type DragEndEvent, type DragOverEvent, type KeyboardCoordinateGetter, type UniqueIdentifier,
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, horizontalListSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
-import { IconAlertTriangle, IconArchive, IconDots, IconPencil, IconPlus, IconTrash, IconUserOff, IconUserPlus } from '@tabler/icons-react'
+import { IconAlertTriangle, IconArchive, IconDots, IconPencil, IconPlus, IconTemplate, IconTrash, IconUserOff, IconUserPlus } from '@tabler/icons-react'
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
@@ -17,11 +17,12 @@ import { CardFace, ListColumn, QuickAdd } from '../board/ListColumn'
 import { applyMove, dropCard, expiringSet, listOf, moveCard, movedByOthers, nextId, replay, type Move } from '../board/dnd'
 import { matches, nothing } from '../board/props'
 import { Presence } from '../board/Presence'
+import { Templates } from '../board/Templates'
 import { useBoardEvents } from '../board/useBoardEvents'
 import { lazyPage } from '../lazyPage'
 import { Person } from '../Person'
 import { listColor } from '../theme'
-import type { Board, BoardCard, BoardList, WorkspaceSummary } from '../types'
+import type { Board, BoardCard, Card, BoardList, WorkspaceSummary } from '../types'
 import { BusyButton, CardSkeleton, ErrorText, LoadError, Message, NameForm } from '../ui'
 
 const CardDrawer = lazyPage(() => import('../board/CardDrawer'))
@@ -239,6 +240,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
   // Label yang sudah dihapus tidak boleh terus menyaring tanpa terlihat.
   const applied = { ...filter, labels: filter.labels.filter((id) => board.labels.some((l) => l.id === id)) }
   const [archive, setArchive] = useState(false)
+  const [templates, setTemplates] = useState<{ opened: boolean; list?: BoardList }>({ opened: false })
   const [archiving, setArchiving] = useState<BoardList>()
   const [renaming, setRenaming] = useState<Renaming>()
   const [deleting, setDeleting] = useState(false)
@@ -268,18 +270,26 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
     void refresh()
   }
 
+  function showAll() {
+    setFilter(nothing)
+    setLate(false)
+    setWho(null)
+  }
+
+  async function addFromTemplate(listId: number, templateId: number) {
+    await api<Card>(`/api/lists/${listId}/templates/${templateId}`, { method: 'POST' })
+    showAll()
+    void refresh()
+  }
+
   async function addCard(listId: number, title: string) {
     const card = await api<BoardCard>(`/api/lists/${listId}/cards`, { method: 'POST', body: { title } })
     const added: BoardCard = {
       id: card.id, title: card.title, assigneeIds: [], labelIds: [], priority: null, startDate: null, dueDate: null, coverId: null,
-      commentCount: 0, attachmentCount: 0, checkDone: 0, checkTotal: 0, hasDescription: false,
+      commentCount: 0, attachmentCount: 0, checkDone: 0, checkTotal: 0, hasDescription: false, repeat: null,
     }
     // Card baru belum punya isian apa pun; jangan sampai langsung tersembunyi.
-    if (late || (who !== null && who !== 0) || !matches(added, applied)) {
-      setFilter(nothing)
-      setLate(false)
-      setWho(null)
-    }
+    if (late || (who !== null && who !== 0) || !matches(added, applied)) showAll()
     // Refetch bisa sudah membawa card ini lebih dulu.
     await patch((old) =>
       listOf(old, added.id) ? old : { ...old, lists: old.lists.map((l) => (l.id === listId ? { ...l, cards: [...l.cards, added] } : l)) })
@@ -369,6 +379,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Item leftSection={<IconPencil size={15} />} onClick={() => setRenaming({ kind: 'board' })}>Ganti nama board</Menu.Item>
+                  <Menu.Item leftSection={<IconTemplate size={15} />} onClick={() => setTemplates({ opened: true })}>Template</Menu.Item>
                   <Menu.Item leftSection={<IconArchive size={15} />} onClick={() => setArchive(true)}>Arsip</Menu.Item>
                   {board.role === 'owner' && (
                     <Menu.Item color="red" leftSection={<IconTrash size={15} />} onClick={() => { removeBoard.reset(); setDeleting(true) }}>Hapus board</Menu.Item>
@@ -457,6 +468,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
                     highlighted={highlighted}
                     onOpen={card.show}
                     onAdd={(title) => addCard(l.id, title)}
+                    onTemplate={() => setTemplates({ opened: true, list: l })}
                     onRename={() => setRenaming({ kind: 'list', list: l })}
                     onArchive={() => { archiveList.reset(); setArchiving(l) }}
                     onDelete={() => removeList.mutate(l.id)}
@@ -532,6 +544,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
           />
         )}
       </Modal>
+      <Templates board={board} {...templates} onClose={() => setTemplates((old) => ({ ...old, opened: false }))} onUse={addFromTemplate} />
       <Archive boardId={board.id} opened={archive} onClose={() => setArchive(false)} />
       <Modal opened={!!archiving} onClose={() => setArchiving(undefined)} title={<Text fw={700}>Arsipkan semua card di {archiving?.name}?</Text>}>
         <Text size="sm">Semua card di list ini, termasuk yang sedang tersaring, pindah ke arsip. Kamu bisa mengembalikannya kapan saja dari menu board.</Text>

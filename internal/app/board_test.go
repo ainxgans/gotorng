@@ -54,7 +54,7 @@ func TestBoardCRUD(t *testing.T) {
 	}
 
 	members := fmt.Sprintf(`"members":[{"id":%d,"name":"ani"},{"id":%d,"name":"zaki"}]`, mem.ID, owner.ID)
-	want := fmt.Sprintf(`{"id":%d,"name":"Sprint","workspaceId":%d,"workspaceName":"Tim","role":"member",%s,"labels":[],"lists":[]}`, b.ID, ws, members)
+	want := fmt.Sprintf(`{"id":%d,"name":"Sprint","workspaceId":%d,"workspaceName":"Tim","role":"member",%s,"labels":[],"templates":[],"lists":[]}`, b.ID, ws, members)
 	if got := getJSON(t, mem, "GET", boardPath(b.ID), nil, 200); got != want {
 		t.Errorf("board kosong = %s, mau %s", got, want)
 	}
@@ -80,11 +80,11 @@ func TestBoardCRUD(t *testing.T) {
 	expect(t, mem, "PATCH", boardPath(b.ID), map[string]string{"name": "Rilis"}, 204)
 	expect(t, mem, "PATCH", listPath(l.ID), map[string]string{"name": "Antre"}, 204)
 
-	want = fmt.Sprintf(`{"id":%d,"name":"Rilis","workspaceId":%d,"workspaceName":"Tim","role":"owner",%s,"labels":[],"lists":[`+
+	want = fmt.Sprintf(`{"id":%d,"name":"Rilis","workspaceId":%d,"workspaceName":"Tim","role":"owner",%s,"labels":[],"templates":[],"lists":[`+
 		`{"id":%d,"name":"Antre","cards":[{"id":%d,"title":"dua","assigneeIds":[%d],"labelIds":[],"priority":null,"startDate":null,"dueDate":"2027-01-05",`+
-		`"coverId":null,"commentCount":0,"attachmentCount":0,"checkDone":0,"checkTotal":0,"hasDescription":false},`+
+		`"coverId":null,"commentCount":0,"attachmentCount":0,"checkDone":0,"checkTotal":0,"hasDescription":false,"repeat":null},`+
 		`{"id":%d,"title":"satu","assigneeIds":[],"labelIds":[],"priority":null,"startDate":null,"dueDate":null,`+
-		`"coverId":null,"commentCount":0,"attachmentCount":0,"checkDone":0,"checkTotal":0,"hasDescription":false}]},`+
+		`"coverId":null,"commentCount":0,"attachmentCount":0,"checkDone":0,"checkTotal":0,"hasDescription":false,"repeat":null}]},`+
 		`{"id":%d,"name":"Done","cards":[]}]}`, b.ID, ws, members, l.ID, c2, mem.ID, c1, done)
 	if got := getJSON(t, owner, "GET", boardPath(b.ID), nil, 200); got != want {
 		t.Errorf("board = %s\nmau %s", got, want)

@@ -46,6 +46,13 @@ Ditunda: editor block ala Notion, sprint, custom workflow, automation, notifikas
 - **Notifikasi** (`/notifikasi`): ditugaskan, disebut, atau ada komentar baru di card yang dipegang atau pernah dikomentari. Tidak pernah untuk tindakan sendiri, dan hanya untuk anggota workspace.
 - Notifikasi sebuah card terbaca saat card itu dibuka. Di dalam board pembaruannya realtime, di halaman lain dicek tiap menit.
 
+### Tambahan 2026-12-31: pengingat, card berulang, dan template
+
+- **Pengingat deadline** masuk ke notifikasi penanggung jawab saat card jatuh tempo besok atau hari ini, dan sekali lagi saat sudah lewat. Dibuat ketika aplikasi meminta notifikasi, memakai tanggal di perangkat user, jadi tidak ada penjadwal di server.
+- **Card berulang** (harian, mingguan, bulanan) wajib punya deadline. Penerusnya dibuat di list pertama saat card masuk ke list paling kanan, bukan menurut jam. Pengulangan pindah ke penerusnya, dan deadline yang sudah lewat dilompati.
+- **Template** adalah card arsip bertanda `template` milik satu board. Salinannya membawa deskripsi, label, penanggung jawab, prioritas, checklist, dan lampiran, tanpa tanggal, komentar, atau pengulangan.
+- Card salinan memakai file lampiran yang sama di disk; file dihapus bersama lampiran terakhir yang memakainya.
+
 ## Pendekatan
 
 | Pilihan | Trade-off |

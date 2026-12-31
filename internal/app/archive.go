@@ -29,8 +29,14 @@ func (a *App) setArchived(w http.ResponseWriter, r *http.Request, u User) error 
 	ctx := r.Context()
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
 		c, err := loadCard(ctx, tx, id)
-		if err != nil || c.Archived == archive {
+		if err != nil {
 			return err
+		}
+		if c.Template {
+			return errTemplate
+		}
+		if c.Archived == archive {
+			return nil
 		}
 		if _, err := tx.Exec(ctx, `UPDATE cards SET archived_at = CASE WHEN $2 THEN now() END WHERE id = $1`, id, archive); err != nil {
 			return err
@@ -71,7 +77,7 @@ func (a *App) getArchive(w http.ResponseWriter, r *http.Request, u User) error {
 		return err
 	}
 	rows, err := a.db.Query(r.Context(), `SELECT c.id, c.title, l.name, c.archived_at FROM cards c
-		JOIN lists l ON l.id = c.list_id WHERE l.board_id = $1 AND c.archived_at IS NOT NULL
+		JOIN lists l ON l.id = c.list_id WHERE l.board_id = $1 AND c.archived_at IS NOT NULL AND NOT c.template
 		ORDER BY c.archived_at DESC, c.id DESC LIMIT 200`, board)
 	if err != nil {
 		return err

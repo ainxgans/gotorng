@@ -39,6 +39,8 @@ export interface Invite {
   alreadyMember: boolean
 }
 
+export type Repeat = 'daily' | 'weekly' | 'monthly'
+
 export interface BoardCard {
   id: number
   title: string
@@ -53,6 +55,7 @@ export interface BoardCard {
   checkDone: number
   checkTotal: number
   hasDescription: boolean
+  repeat: Repeat | null
 }
 
 export interface Label {
@@ -90,6 +93,7 @@ export interface Board {
   role: Role
   members: { id: number; name: string }[]
   labels: Label[]
+  templates: { id: number; title: string }[]
   lists: BoardList[]
 }
 
@@ -109,6 +113,8 @@ export interface Card {
   dueDate: string | null
   coverId: number | null
   archived: boolean
+  template: boolean // selalu bersama archived
+  repeat: Repeat | null
   version: number
 }
 
@@ -124,7 +130,7 @@ export interface CardComment {
 export interface Activity {
   id: number
   kind: string
-  data: { title?: string; fields?: string[]; from?: string; to?: string; name?: string } | null
+  data: { title?: string; fields?: string[]; from?: string; to?: string; name?: string; via?: string } | null
   userName: string
   createdAt: string
 }
@@ -160,8 +166,8 @@ export interface FoundCard {
 
 export interface Notification {
   id: number
-  kind: 'assigned' | 'mentioned' | 'commented'
-  actorId: number
+  kind: 'assigned' | 'mentioned' | 'commented' | 'due_soon' | 'overdue'
+  actorId: number // 0 pada pengingat deadline
   actorName: string
   cardId: number
   cardTitle: string
@@ -170,6 +176,7 @@ export interface Notification {
   snippet: string
   createdAt: string
   read: boolean
+  dueDate: string | null // hanya pada pengingat deadline
 }
 
 export interface Inbox {

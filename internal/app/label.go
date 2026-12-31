@@ -132,11 +132,12 @@ func (a *App) toggle(w http.ResponseWriter, r *http.Request, u User, param, kind
 	}
 	ctx := r.Context()
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
-		if _, err := loadCard(ctx, tx, card); err != nil {
+		c, err := loadCard(ctx, tx, card)
+		if err != nil {
 			return err
 		}
 		var name string
-		err := tx.QueryRow(ctx, find, target, scope(acc)).Scan(&name)
+		err = tx.QueryRow(ctx, find, target, scope(acc)).Scan(&name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return missing
 		}
@@ -149,11 +150,13 @@ func (a *App) toggle(w http.ResponseWriter, r *http.Request, u User, param, kind
 		}
 		switch event {
 		case "assignee_added":
-			err = notify(ctx, tx, acc, card, u.ID, nil, "assigned", []int64{target})
+			if !c.Template {
+				err = notify(ctx, tx, acc, card, u.ID, nil, "assigned", []int64{target})
+			}
 		case "assignee_removed":
 			// Penugasan yang dibatalkan sebelum sempat dibaca tidak perlu diberitahukan lagi.
 			_, err = tx.Exec(ctx, `DELETE FROM notifications WHERE card_id = $1 AND user_id = $2
-				AND kind = 'assigned' AND read_at IS NULL`, card, target)
+				AND (kind = 'assigned' OR due_date IS NOT NULL) AND read_at IS NULL`, card, target)
 		}
 		if err != nil {
 			return err

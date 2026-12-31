@@ -4,13 +4,13 @@ import { Alert, Button, CloseButton, Group, Modal, MultiSelect, Paper, Select, S
 import { DatePickerInput } from '@mantine/dates'
 import { useDebouncedValue } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconArchive, IconArchiveOff, IconArrowRight, IconCalendarEvent, IconFlag, IconHistory, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTag, IconTrash, IconUser } from '@tabler/icons-react'
+import { IconArchive, IconArchiveOff, IconArrowRight, IconCalendarEvent, IconFlag, IconHistory, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconRepeat, IconTag, IconTemplate, IconTrash, IconUser } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useBlocker } from 'react-router'
 import { api, ApiError, endSession, guardSession, reportError, useMe } from '../api'
 import { Person } from '../Person'
-import type { Board, Card, CardComment, CardDetail, CardFile } from '../types'
+import type { Board, Card, CardComment, CardDetail, CardFile, Repeat } from '../types'
 import { BusyButton, CardSkeleton, ConfirmButton, ErrorText, LoadError } from '../ui'
 import { activityText, formatWhen } from './activity'
 import { edit, patchBody, rebase, type CardFields, type Field } from './cardDraft'
@@ -23,7 +23,7 @@ import { listOf } from './dnd'
 import { Editor } from './Editor'
 import { Checklist, Files, LabelPicker, type Act } from './Extras'
 import { keepLines } from './markdown'
-import { priorities, priorityOf } from './props'
+import { priorities, priorityOf, repeats } from './props'
 import { Rendered } from './Rendered'
 
 type Props = {
@@ -276,6 +276,18 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   const setArchived = (on: boolean) =>
     act(on ? 'PUT' : 'DELETE', `/api/cards/${card.id}/archive`, undefined, (old) => ({ ...old, card: { ...old.card, archived: on } }))
 
+  const setRepeat = (repeat: Repeat | null) =>
+    act('PUT', `/api/cards/${card.id}/repeat`, { repeat }, (old) => ({ ...old, card: { ...old.card, repeat } }))
+
+  const saveTemplate = useMutation({
+    mutationFn: () => api<Card>(`/api/cards/${card.id}/template`, { method: 'POST' }),
+    onSuccess: () => {
+      notifications.show({ title: 'Template disimpan', message: 'Pakai dari menu list, Buat dari template.', closeButtonProps: { 'aria-label': 'Tutup' } })
+      void client.invalidateQueries({ queryKey: ['board', board.id] })
+    },
+    onError: (e) => warn('Template tidak tersimpan', e),
+  })
+
   const deleteComment = useMutation({
     mutationFn: (id: number) => api<void>(`/api/comments/${id}`, { method: 'DELETE' }),
     onSuccess: (_, id) => refresh((old) => ({ ...old, comments: old.comments.filter((c) => c.id !== id) })),
@@ -393,11 +405,14 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   // Di HP tombol ini ada di paling bawah, di layar lebar di kolom samping.
   const actions = (
     <>
+      {!card.template && (
+        <BusyButton variant="default" leftSection={<IconTemplate size={15} />} busy={saveTemplate.isPending} onClick={() => saveTemplate.mutate()}>Simpan sebagai template</BusyButton>
+      )}
       {!card.archived && (
         <Button variant="default" leftSection={<IconArchive size={15} />} onClick={async () => { await setArchived(true); onClose() }}>Arsipkan</Button>
       )}
       <Button variant="light" color="red" className="danger" leftSection={<IconTrash size={15} />} onClick={() => { remove.reset(); setConfirming(true) }}>
-        Hapus card
+        {card.template ? 'Hapus template' : 'Hapus card'}
       </Button>
     </>
   )
@@ -406,7 +421,10 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     <>
       {error}
       {deleted && <Alert color="red" role="alert" mb="md">Card ini sudah dihapus. Salin tulisanmu kalau masih perlu.</Alert>}
-      {card.archived && !deleted && (
+      {card.template && !deleted && (
+        <Alert color="gray" icon={<IconTemplate />} mb="md">Ini template. Perubahan di sini berlaku untuk card yang dibuat setelahnya.</Alert>
+      )}
+      {card.archived && !card.template && !deleted && (
         <Alert color="gray" icon={<IconArchive />} mb="md">
           <Group justify="space-between" gap="sm">
             <Text size="sm">Card ini ada di arsip dan tidak tampil di board.</Text>
@@ -513,6 +531,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
             </Stack>
           )}
 
+          {!card.template && (
           <Tabs defaultValue="komentar" mt="xl">
             <Tabs.List mb="md">
               <Tabs.Tab value="komentar" leftSection={<IconMessageCircle size={15} />}>Komentar ({detail.comments.length})</Tabs.Tab>
@@ -611,6 +630,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               {detail.activities.length === 50 && <Text size="xs" c="dimmed" mt="sm">Hanya 50 aktivitas terakhir yang ditampilkan.</Text>}
             </Tabs.Panel>
           </Tabs>
+          )}
           {!deleted && <Stack hiddenFrom="sm" mt="xl" gap="sm">{actions}</Stack>}
         </div>
         {!deleted && (
@@ -666,6 +686,8 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               />
               {conflict('priority', priorityOf(card.priority)?.label ?? 'Belum ada')}
               {fieldError('priority')}
+              {!card.template && (
+                <>
               <DatePickerInput
                 {...datePicker}
                 ref={startInput}
@@ -694,18 +716,31 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               />
               {conflict('dueDate', dateOf(card.dueDate))}
               {fieldError('dueDate')}
+              <Select
+                label="Ulangi"
+                className="wide"
+                allowDeselect={false}
+                disabled={card.dueDate === null}
+                leftSection={<IconRepeat size={16} />}
+                description={card.dueDate === null ? 'Isi deadline dulu.' : card.repeat && 'Card berikutnya dibuat otomatis saat card ini masuk ke list paling kanan.'}
+                data={[{ value: 'none', label: 'Tidak berulang' }, ...repeats]}
+                value={card.repeat ?? 'none'}
+                onChange={(v) => void setRepeat(v === 'none' ? null : v as Repeat)}
+              />
+                </>
+              )}
               <Stack visibleFrom="sm" gap="md">{actions}</Stack>
             </SimpleGrid>
           </div>
         )}
       </div>
 
-      <Modal opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={700}>Hapus card ini?</Text>}>
-        <Text size="sm">Card beserta komentar dan lampirannya terhapus dan tidak bisa dikembalikan.</Text>
+      <Modal opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={700}>{card.template ? 'Hapus template ini?' : 'Hapus card ini?'}</Text>}>
+        <Text size="sm">{card.template ? 'Card yang sudah dibuat dari template ini tidak ikut terhapus.' : 'Card beserta komentar dan lampirannya terhapus dan tidak bisa dikembalikan.'}</Text>
         <Stack mt="sm"><ErrorText error={remove.error} /></Stack>
         <Group justify="flex-end" mt="lg" gap="sm">
           <Button variant="default" data-autofocus onClick={() => setConfirming(false)}>Batal</Button>
-          <BusyButton color="red.9" busy={remove.isPending} onClick={() => remove.mutate()}>Hapus card</BusyButton>
+          <BusyButton color="red.9" busy={remove.isPending} onClick={() => remove.mutate()}>{card.template ? 'Hapus template' : 'Hapus card'}</BusyButton>
         </Group>
       </Modal>
       <Modal opened={asking} onClose={() => blocker.reset?.()} title={<Text fw={700}>Buang tulisan yang belum disimpan?</Text>}>

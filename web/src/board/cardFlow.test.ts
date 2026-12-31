@@ -7,7 +7,7 @@ import {
 } from './cardFlow'
 
 const card = (over: Partial<Card> = {}): Card => ({
-  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', priority: null, startDate: null, dueDate: null, coverId: null, archived: false, version: 1, ...over,
+  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', priority: null, startDate: null, dueDate: null, coverId: null, archived: false, template: false, repeat: null, version: 1, ...over,
 })
 const renamed = card({ title: 'punya B', version: 2 })
 const state = (over: Partial<FlowState> = {}): FlowState => ({ ...emptyState, ...over })

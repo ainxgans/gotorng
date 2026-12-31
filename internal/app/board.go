@@ -35,6 +35,7 @@ type boardCard struct {
 	CheckDone       int     `json:"checkDone"`
 	CheckTotal      int     `json:"checkTotal"`
 	HasDescription  bool    `json:"hasDescription"`
+	Repeat          *string `json:"repeat"`
 }
 
 type boardList struct {
@@ -43,15 +44,21 @@ type boardList struct {
 	Cards []boardCard `json:"cards"`
 }
 
+type boardTemplate struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
 type boardView struct {
-	ID            int64         `json:"id"`
-	Name          string        `json:"name"`
-	WorkspaceID   int64         `json:"workspaceId"`
-	WorkspaceName string        `json:"workspaceName"`
-	Role          string        `json:"role"`
-	Members       []boardPerson `json:"members"`
-	Labels        []label       `json:"labels"`
-	Lists         []boardList   `json:"lists"`
+	ID            int64           `json:"id"`
+	Name          string          `json:"name"`
+	WorkspaceID   int64           `json:"workspaceId"`
+	WorkspaceName string          `json:"workspaceName"`
+	Role          string          `json:"role"`
+	Members       []boardPerson   `json:"members"`
+	Labels        []label         `json:"labels"`
+	Templates     []boardTemplate `json:"templates"`
+	Lists         []boardList     `json:"lists"`
 }
 
 type accessFunc func(ctx context.Context, q querier, id, userID int64) (access, error)
@@ -220,12 +227,21 @@ func (a *App) loadBoard(ctx context.Context, id, userID int64) (boardView, error
 		return v, err
 	}
 
+	rows, err = tx.Query(ctx, `SELECT c.id, c.title FROM cards c JOIN lists l ON l.id = c.list_id
+		WHERE l.board_id = $1 AND c.template ORDER BY lower(c.title), c.id`, id)
+	if err != nil {
+		return v, err
+	}
+	if v.Templates, err = pgx.CollectRows(rows, pgx.RowToStructByPos[boardTemplate]); err != nil {
+		return v, err
+	}
+
 	rows, err = tx.Query(ctx, `SELECT l.id, l.name, c.id, coalesce(c.title, ''),
 			ARRAY(SELECT user_id FROM card_assignees WHERE card_id = c.id ORDER BY user_id),
 			ARRAY(SELECT label_id FROM card_labels WHERE card_id = c.id ORDER BY label_id),
 			c.priority, to_char(c.start_date, 'YYYY-MM-DD'), to_char(c.due_date, 'YYYY-MM-DD'), c.cover_id,
 			(SELECT count(*) FROM comments WHERE card_id = c.id), (SELECT count(*) FROM attachments WHERE card_id = c.id),
-			ck.done, ck.total, coalesce(c.description <> '', false)
+			ck.done, ck.total, coalesce(c.description <> '', false), c.repeat
 		FROM lists l LEFT JOIN cards c ON c.list_id = l.id AND c.archived_at IS NULL
 		CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE done) AS done, count(*) AS total
 			FROM checklist_items WHERE card_id = c.id) ck
@@ -237,7 +253,7 @@ func (a *App) loadBoard(ctx context.Context, id, userID int64) (boardView, error
 	var cardID *int64
 	var c boardCard
 	_, err = pgx.ForEachRow(rows, []any{&l.ID, &l.Name, &cardID, &c.Title, &c.AssigneeIDs, &c.LabelIDs, &c.Priority,
-		&c.StartDate, &c.DueDate, &c.CoverID, &c.CommentCount, &c.AttachmentCount, &c.CheckDone, &c.CheckTotal, &c.HasDescription}, func() error {
+		&c.StartDate, &c.DueDate, &c.CoverID, &c.CommentCount, &c.AttachmentCount, &c.CheckDone, &c.CheckTotal, &c.HasDescription, &c.Repeat}, func() error {
 		if len(v.Lists) == 0 || v.Lists[len(v.Lists)-1].ID != l.ID {
 			l.Cards = []boardCard{}
 			v.Lists = append(v.Lists, l)
@@ -291,7 +307,10 @@ func (a *App) deleteBoard(w http.ResponseWriter, r *http.Request, u User) error 
 		if files, err = fileKeys(ctx, tx, "l.board_id", id); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM boards WHERE id = $1`, id)
+		if _, err = tx.Exec(ctx, `DELETE FROM boards WHERE id = $1`, id); err != nil {
+			return err
+		}
+		files, err = unusedFiles(ctx, tx, files)
 		return err
 	})
 	if err != nil {
@@ -388,9 +407,9 @@ func (a *App) deleteList(w http.ResponseWriter, r *http.Request, u User) error {
 	}
 	ctx := r.Context()
 	err = a.boardTx(ctx, acc.BoardID, u.ID, func(tx pgx.Tx) error {
-		var active, archived int
-		err := tx.QueryRow(ctx, `SELECT count(c.id) FILTER (WHERE c.archived_at IS NULL), count(c.archived_at)
-			FROM lists l LEFT JOIN cards c ON c.list_id = l.id WHERE l.id = $1 GROUP BY l.id`, id).Scan(&active, &archived)
+		var active, archived, templates int
+		err := tx.QueryRow(ctx, `SELECT count(c.id) FILTER (WHERE c.archived_at IS NULL), count(*) FILTER (WHERE c.archived_at IS NOT NULL AND NOT c.template), count(*) FILTER (WHERE c.template)
+			FROM lists l LEFT JOIN cards c ON c.list_id = l.id WHERE l.id = $1 GROUP BY l.id`, id).Scan(&active, &archived, &templates)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
@@ -402,6 +421,9 @@ func (a *App) deleteList(w http.ResponseWriter, r *http.Request, u User) error {
 		}
 		if archived > 0 {
 			return apiError{http.StatusConflict, fmt.Sprintf("List ini masih punya %d card di arsip. Pindahkan atau hapus dulu", archived)}
+		}
+		if templates > 0 {
+			return apiError{http.StatusConflict, fmt.Sprintf("List ini masih dipakai %d template. Pindahkan template itu ke list lain atau hapus dulu", templates)}
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM lists WHERE id = $1`, id)
 		return err
