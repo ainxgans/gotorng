@@ -1,4 +1,5 @@
 /gotong
+/uploads
 web/node_modules
 web/dist/*
 !web/dist/.gitkeep

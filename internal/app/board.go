@@ -21,12 +21,19 @@ type boardPerson struct {
 }
 
 type boardCard struct {
-	ID             int64   `json:"id"`
-	Title          string  `json:"title"`
-	AssigneeID     *int64  `json:"assigneeId"`
-	DueDate        *string `json:"dueDate"`
-	CommentCount   int     `json:"commentCount"`
-	HasDescription bool    `json:"hasDescription"`
+	ID              int64   `json:"id"`
+	Title           string  `json:"title"`
+	AssigneeIDs     []int64 `json:"assigneeIds"`
+	LabelIDs        []int64 `json:"labelIds"`
+	Priority        *int    `json:"priority"`
+	StartDate       *string `json:"startDate"`
+	DueDate         *string `json:"dueDate"`
+	CoverID         *int64  `json:"coverId"`
+	CommentCount    int     `json:"commentCount"`
+	AttachmentCount int     `json:"attachmentCount"`
+	CheckDone       int     `json:"checkDone"`
+	CheckTotal      int     `json:"checkTotal"`
+	HasDescription  bool    `json:"hasDescription"`
 }
 
 type boardList struct {
@@ -42,6 +49,7 @@ type boardView struct {
 	WorkspaceName string        `json:"workspaceName"`
 	Role          string        `json:"role"`
 	Members       []boardPerson `json:"members"`
+	Labels        []label       `json:"labels"`
 	Lists         []boardList   `json:"lists"`
 }
 
@@ -203,26 +211,40 @@ func (a *App) loadBoard(ctx context.Context, id, userID int64) (boardView, error
 		return v, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT l.id, l.name, c.id, c.title, c.assignee_id, to_char(c.due_date, 'YYYY-MM-DD'),
-			(SELECT count(*) FROM comments co WHERE co.card_id = c.id), coalesce(c.description <> '', false)
+	rows, err = tx.Query(ctx, `SELECT id, name, color FROM labels WHERE board_id = $1 ORDER BY id`, id)
+	if err != nil {
+		return v, err
+	}
+	if v.Labels, err = pgx.CollectRows(rows, pgx.RowToStructByPos[label]); err != nil {
+		return v, err
+	}
+
+	rows, err = tx.Query(ctx, `SELECT l.id, l.name, c.id, coalesce(c.title, ''),
+			ARRAY(SELECT user_id FROM card_assignees WHERE card_id = c.id ORDER BY user_id),
+			ARRAY(SELECT label_id FROM card_labels WHERE card_id = c.id ORDER BY label_id),
+			c.priority, to_char(c.start_date, 'YYYY-MM-DD'), to_char(c.due_date, 'YYYY-MM-DD'), c.cover_id,
+			(SELECT count(*) FROM comments WHERE card_id = c.id), (SELECT count(*) FROM attachments WHERE card_id = c.id),
+			ck.done, ck.total, coalesce(c.description <> '', false)
 		FROM lists l LEFT JOIN cards c ON c.list_id = l.id
+		CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE done) AS done, count(*) AS total
+			FROM checklist_items WHERE card_id = c.id) ck
 		WHERE l.board_id = $1 ORDER BY l.position, l.id, c.position, c.id`, id)
 	if err != nil {
 		return v, err
 	}
 	var l boardList
-	var cardID, assignee *int64
-	var title, due *string
-	var comments int
-	var hasDesc bool
-	_, err = pgx.ForEachRow(rows, []any{&l.ID, &l.Name, &cardID, &title, &assignee, &due, &comments, &hasDesc}, func() error {
+	var cardID *int64
+	var c boardCard
+	_, err = pgx.ForEachRow(rows, []any{&l.ID, &l.Name, &cardID, &c.Title, &c.AssigneeIDs, &c.LabelIDs, &c.Priority,
+		&c.StartDate, &c.DueDate, &c.CoverID, &c.CommentCount, &c.AttachmentCount, &c.CheckDone, &c.CheckTotal, &c.HasDescription}, func() error {
 		if len(v.Lists) == 0 || v.Lists[len(v.Lists)-1].ID != l.ID {
 			l.Cards = []boardCard{}
 			v.Lists = append(v.Lists, l)
 		}
 		if cardID != nil {
 			last := &v.Lists[len(v.Lists)-1]
-			last.Cards = append(last.Cards, boardCard{*cardID, *title, assignee, due, comments, hasDesc})
+			c.ID = *cardID
+			last.Cards = append(last.Cards, c)
 		}
 		return nil
 	})
@@ -262,13 +284,19 @@ func (a *App) deleteBoard(w http.ResponseWriter, r *http.Request, u User) error 
 		return err
 	}
 	ctx := r.Context()
+	var files []string
 	err = a.boardTx(ctx, id, u.ID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM boards WHERE id = $1`, id)
+		var err error
+		if files, err = fileKeys(ctx, tx, "l.board_id", id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM boards WHERE id = $1`, id)
 		return err
 	})
 	if err != nil {
 		return err
 	}
+	a.removeFiles(files)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

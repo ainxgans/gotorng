@@ -390,9 +390,8 @@ func (a *App) removeMember(ctx context.Context, workspaceID, callerID, targetID 
 	if tag.RowsAffected() == 0 {
 		return nil, errNotFound
 	}
-	if _, err := tx.Exec(ctx, `UPDATE cards c SET assignee_id = NULL, version = c.version + 1
-		FROM lists l JOIN boards b ON b.id = l.board_id
-		WHERE l.id = c.list_id AND b.workspace_id = $1 AND c.assignee_id = $2`,
+	if _, err := tx.Exec(ctx, `DELETE FROM card_assignees ca USING cards c, lists l, boards b
+		WHERE c.id = ca.card_id AND l.id = c.list_id AND b.id = l.board_id AND b.workspace_id = $1 AND ca.user_id = $2`,
 		workspaceID, targetID); err != nil {
 		return nil, err
 	}

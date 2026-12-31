@@ -93,6 +93,7 @@ func run() error {
 	a := app.New(db, static, app.Config{
 		Production: os.Getenv("APP_ENV") == "production",
 		TrustProxy: os.Getenv("TRUST_PROXY") == "true",
+		UploadDir:  cmp.Or(os.Getenv("UPLOAD_DIR"), "uploads"),
 	})
 	// Tanpa WriteTimeout karena koneksi SSE berumur panjang.
 	srv := &http.Server{

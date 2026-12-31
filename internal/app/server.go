@@ -24,6 +24,7 @@ const maxBody = 1 << 20
 
 type Config struct {
 	Production, TrustProxy bool
+	UploadDir              string
 }
 
 type App struct {
@@ -79,6 +80,20 @@ func (a *App) Handler() http.Handler {
 	mux.Handle("DELETE /api/cards/{id}", a.authed(a.deleteCard))
 	mux.Handle("POST /api/cards/{id}/comments", a.authed(a.createComment))
 	mux.Handle("DELETE /api/comments/{id}", a.authed(a.deleteComment))
+	mux.Handle("PUT /api/cards/{id}/assignees/{userId}", a.authed(a.setAssignee))
+	mux.Handle("DELETE /api/cards/{id}/assignees/{userId}", a.authed(a.setAssignee))
+	mux.Handle("PUT /api/cards/{id}/labels/{labelId}", a.authed(a.setCardLabel))
+	mux.Handle("DELETE /api/cards/{id}/labels/{labelId}", a.authed(a.setCardLabel))
+	mux.Handle("PUT /api/cards/{id}/cover", a.authed(a.setCover))
+	mux.Handle("POST /api/boards/{id}/labels", a.authed(a.createLabel))
+	mux.Handle("PATCH /api/labels/{id}", a.authed(a.updateLabel))
+	mux.Handle("DELETE /api/labels/{id}", a.authed(a.deleteLabel))
+	mux.Handle("POST /api/cards/{id}/checklist", a.authed(a.createCheckItem))
+	mux.Handle("PATCH /api/checklist/{id}", a.authed(a.updateCheckItem))
+	mux.Handle("DELETE /api/checklist/{id}", a.authed(a.deleteCheckItem))
+	mux.Handle("POST /api/cards/{id}/attachments", a.authed(a.createAttachment))
+	mux.Handle("GET /api/files/{id}", a.authed(a.getFile))
+	mux.Handle("DELETE /api/files/{id}", a.authed(a.deleteAttachment))
 	mux.Handle("/", http.HandlerFunc(a.serveStatic))
 
 	csrf := http.NewCrossOriginProtection()

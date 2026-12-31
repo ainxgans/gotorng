@@ -70,7 +70,8 @@ func (ta *testApp) move(c *testClient, card, list int64, before any, want int) {
 }
 
 func edit(version int, title string) map[string]any {
-	return map[string]any{"version": version, "title": title, "description": "", "assigneeId": nil, "dueDate": nil}
+	return map[string]any{"version": version, "title": title, "description": "",
+		"priority": nil, "startDate": nil, "dueDate": nil}
 }
 
 func TestCardCreateAndGet(t *testing.T) {
@@ -80,7 +81,7 @@ func TestCardCreateAndGet(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &c); err != nil {
 		t.Fatal(err)
 	}
-	card := fmt.Sprintf(`{"id":%d,"boardId":%d,"listId":%d,"title":"Satu","description":"","assigneeId":null,"dueDate":null,"version":1}`,
+	card := fmt.Sprintf(`{"id":%d,"boardId":%d,"listId":%d,"title":"Satu","description":"","priority":null,"startDate":null,"dueDate":null,"coverId":null,"version":1}`,
 		c.ID, cb.board, cb.a)
 	if got != card {
 		t.Errorf("buat = %s, mau %s", got, card)
@@ -92,7 +93,7 @@ func TestCardCreateAndGet(t *testing.T) {
 	}
 	act := d.Activities[0]
 	got = getJSON(t, cb.ani, "GET", cardPath(c.ID), nil, 200)
-	want := fmt.Sprintf(`{"card":%s,"comments":[],"activities":[{"id":%d,"kind":"card_created","data":{"title":"Satu"},"userName":"ani","createdAt":"%s"}]}`,
+	want := fmt.Sprintf(`{"card":%s,"assigneeIds":[],"labelIds":[],"checklist":[],"attachments":[],"comments":[],"activities":[{"id":%d,"kind":"card_created","data":{"title":"Satu"},"userName":"ani","createdAt":"%s"}]}`,
 		card, act.ID, act.CreatedAt.Format(time.RFC3339Nano))
 	if got != want {
 		t.Errorf("detail = %s\nmau %s", got, want)
@@ -304,14 +305,13 @@ func TestConcurrentMoves(t *testing.T) {
 
 func TestStaleEdit(t *testing.T) {
 	cb := newCardBoard(t)
-	budi := cb.user("budi")
-	cb.workspaceJoin(cb.ws, budi)
 	card := cb.newCard(cb.ani, cb.a, "awal")
 
-	first := map[string]any{"version": 1, "title": " pertama ", "description": "isi", "assigneeId": budi.ID, "dueDate": "2027-01-05"}
+	first := map[string]any{"version": 1, "title": " pertama ", "description": "isi",
+		"priority": 3, "startDate": "2027-01-05", "dueDate": "2027-01-05"}
 	got := getJSON(t, cb.ani, "PATCH", cardPath(card), first, 200)
-	saved := fmt.Sprintf(`{"id":%d,"boardId":%d,"listId":%d,"title":"pertama","description":"isi","assigneeId":%d,"dueDate":"2027-01-05","version":2}`,
-		card, cb.board, cb.a, budi.ID)
+	saved := fmt.Sprintf(`{"id":%d,"boardId":%d,"listId":%d,"title":"pertama","description":"isi","priority":3,"startDate":"2027-01-05","dueDate":"2027-01-05","coverId":null,"version":2}`,
+		card, cb.board, cb.a)
 	if got != saved {
 		t.Errorf("edit = %s, mau %s", got, saved)
 	}
@@ -319,12 +319,6 @@ func TestStaleEdit(t *testing.T) {
 	if got := getJSON(t, cb.ani, "PATCH", cardPath(card), edit(1, "kedua"), 409); got != stale {
 		t.Errorf("basi = %s, mau %s", got, stale)
 	}
-
-	// Basi tetap 409 walaupun assignee yang dikirim sudah bukan anggota.
-	expect(t, cb.ani, "DELETE", memberPath(cb.ws, budi.ID), nil, 204)
-	body := edit(1, "ketiga")
-	body["assigneeId"] = budi.ID
-	expect(t, cb.ani, "PATCH", cardPath(card), body, 409)
 }
 
 func TestEditActivity(t *testing.T) {
@@ -332,7 +326,7 @@ func TestEditActivity(t *testing.T) {
 	card := cb.newCard(cb.ani, cb.a, "1")
 
 	expect(t, cb.ani, "PATCH", cardPath(card), edit(1, "1"), 200)
-	all := map[string]any{"version": 2, "title": "dua", "description": "d", "assigneeId": cb.ani.ID, "dueDate": "2027-01-05"}
+	all := map[string]any{"version": 2, "title": "dua", "description": "d", "priority": 1, "startDate": "2027-01-01", "dueDate": "2027-01-05"}
 	expect(t, cb.ani, "PATCH", cardPath(card), all, 200)
 	all["version"], all["title"] = 3, "tiga"
 	expect(t, cb.ani, "PATCH", cardPath(card), all, 200)
@@ -343,7 +337,7 @@ func TestEditActivity(t *testing.T) {
 		got = append(got, a.Kind+" "+string(a.Data))
 	}
 	want := []string{`card_updated {"fields":["title"]}`,
-		`card_updated {"fields":["title","description","assigneeId","dueDate"]}`, `card_created {"title":"1"}`}
+		`card_updated {"fields":["title","description","priority","startDate","dueDate"]}`, `card_created {"title":"1"}`}
 	if !slices.Equal(got, want) {
 		t.Errorf("aktivitas = %q, mau %q", got, want)
 	}
@@ -384,7 +378,8 @@ func TestEditValidation(t *testing.T) {
 		"title":       {" ", strings.Repeat("a", 201), "a\x00b", nil},
 		"description": {strings.Repeat("a", 20001), "a\x00b", nil},
 		"dueDate":     {"2026-02-30", "0000-01-01", "2026-1-5", "", 5},
-		"assigneeId":  {0, -1, "1"},
+		"startDate":   {"2026-02-30", ""},
+		"priority":    {0, 5, "1"},
 		"version":     {nil, "1"},
 	} {
 		for _, v := range values {
@@ -400,7 +395,11 @@ func TestEditValidation(t *testing.T) {
 		t.Errorf("card berubah: %+v", got)
 	}
 
-	body := edit(1, strings.Repeat("é", 200))
+	body := edit(1, "x")
+	body["startDate"], body["dueDate"] = "2027-01-06", "2027-01-05"
+	expect(t, cb.ani, "PATCH", cardPath(card), body, 400)
+
+	body = edit(1, strings.Repeat("é", 200))
 	body["description"] = strings.Repeat("é", 20000)
 	expect(t, cb.ani, "PATCH", cardPath(card), body, 200)
 }
@@ -410,21 +409,17 @@ func TestAssignNonMember(t *testing.T) {
 	budi, out := cb.user("budi"), cb.user("cici")
 	cb.workspaceJoin(cb.ws, budi)
 	card := cb.newCard(cb.ani, cb.a, "1")
-	assign := func(user int64) map[string]any {
-		body := edit(1, "x")
-		body["assigneeId"] = user
-		return body
-	}
+	assign := func(user int64) string { return fmt.Sprintf("%s/assignees/%d", cardPath(card), user) }
 
-	expect(t, cb.ani, "PATCH", cardPath(card), assign(out.ID), 400)
-	expect(t, cb.ani, "PATCH", cardPath(card), assign(999999), 400)
+	expect(t, cb.ani, "PUT", assign(out.ID), nil, 400)
+	expect(t, cb.ani, "PUT", assign(999999), nil, 400)
 	// budi dikeluarkan selagi penugasan menunggu lock board.
 	cb.whileBoardLocked(cb.board, func() {
-		expect(t, cb.ani, "PATCH", cardPath(card), assign(budi.ID), 400)
+		expect(t, cb.ani, "PUT", assign(budi.ID), nil, 400)
 	}, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, cb.ws, budi.ID)
 
-	if assignee, version := cb.assignee(card); assignee != nil || version != 1 {
-		t.Errorf("assignee = %v, version = %d", assignee, version)
+	if got := cb.assignees(card); len(got) != 0 {
+		t.Errorf("assignee = %v", got)
 	}
 }
 

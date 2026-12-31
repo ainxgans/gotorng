@@ -71,7 +71,7 @@ func newTestApp(t *testing.T) *testApp {
 		t.Fatal(err)
 	}
 
-	a := New(db, fstest.MapFS{}, Config{})
+	a := New(db, fstest.MapFS{}, Config{UploadDir: t.TempDir()})
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
 	t.Cleanup(a.Close)
