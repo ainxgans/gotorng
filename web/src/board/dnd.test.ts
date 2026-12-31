@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest'
 import type { Board, BoardCard, BoardList } from '../types'
 import { applyMove, dropCard, moveCard, movedByOthers, moveList, nextId, replay, type Move } from './dnd'
 
-const card = (id: number): BoardCard => ({ id, title: `c${id}`, assigneeId: null, dueDate: null, commentCount: 0, hasDescription: false })
+const card = (id: number): BoardCard => ({ id, title: `c${id}`, assigneeIds: [], labelIds: [], priority: null, startDate: null, dueDate: null, coverId: null,
+  commentCount: 0, attachmentCount: 0, checkDone: 0, checkTotal: 0, hasDescription: false })
 
 function board(...lists: number[][]): Board {
   return {
-    id: 1, name: 'B', workspaceId: 1, workspaceName: 'W', role: 'owner', members: [],
+    id: 1, name: 'B', workspaceId: 1, workspaceName: 'W', role: 'owner', members: [], labels: [],
     lists: lists.map((ids, i): BoardList => ({ id: (i + 1) * 10, name: `L${i + 1}`, cards: ids.map(card) })),
   }
 }

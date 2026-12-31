@@ -1,17 +1,16 @@
 import '@mantine/dates/styles.css'
 import 'dayjs/locale/id'
-import { Alert, Button, CloseButton, Grid, Group, Modal, Paper, Select, SimpleGrid, Stack, Tabs, Text, Textarea, Timeline, Typography } from '@mantine/core'
+import { Alert, Button, CloseButton, Grid, Group, Modal, MultiSelect, Paper, Select, SimpleGrid, Stack, Tabs, Text, Textarea, Timeline } from '@mantine/core'
 import { DatePickerInput } from '@mantine/dates'
 import { useDebouncedValue } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconArrowRight, IconCalendarEvent, IconHistory, IconMessageCircle, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
+import { IconArrowRight, IconCalendarEvent, IconFlag, IconHistory, IconListCheck, IconMessageCircle, IconPaperclip, IconPencil, IconPlus, IconTag, IconTrash, IconUser } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import Markdown, { type Components } from 'react-markdown'
 import { useBlocker } from 'react-router'
 import { api, ApiError, endSession, guardSession, reportError, useMe } from '../api'
 import { Person } from '../Person'
-import type { Board, Card, CardComment, CardDetail } from '../types'
+import type { Board, Card, CardComment, CardDetail, CardFile } from '../types'
 import { BusyButton, CardSkeleton, ConfirmButton, ErrorText, LoadError } from '../ui'
 import { activityText, formatWhen } from './activity'
 import { edit, patchBody, rebase, type CardFields, type Field } from './cardDraft'
@@ -20,6 +19,11 @@ import {
   saving, unsaved, viewDrafts, type FlowState, type SaveKey,
 } from './cardFlow'
 import { listOf } from './dnd'
+import { Editor } from './Editor'
+import { Checklist, Files, LabelPicker, type Act } from './Extras'
+import { keepLines } from './markdown'
+import { priorities, priorityOf } from './props'
+import { Rendered } from './Rendered'
 
 type Props = {
   board: Board
@@ -69,23 +73,23 @@ function useLiveState() {
   return [state, ref, update] as const
 }
 
-// URL berbahaya (mis. javascript:) sudah dikosongkan react-markdown; jangan jadikan link.
-const outside = (href: string | undefined, children: ReactNode, title?: string) =>
-  href ? <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>
-
-const links: Components = {
-  a: ({ href, children, title, node }) =>
-    // Gambar di dalam link sudah jadi link sendiri, jadi link luarnya ditaruh di sebelahnya.
-    node?.children.some((c) => c.type === 'element' && c.tagName === 'img')
-      ? <>{children} ({outside(href, 'tautan', title)})</>
-      : outside(href, children, title),
-  // Gambar tidak dimuat otomatis, supaya server luar tidak bisa melacak siapa yang membaca card.
-  img: ({ src, alt, title }) => outside(typeof src === 'string' ? src : undefined, alt || 'Gambar', title),
-}
-
 const dateText = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+const datePicker = {
+  placeholder: 'Belum ada',
+  locale: 'id',
+  valueFormat: 'D MMMM YYYY',
+  clearable: true,
+  leftSection: <IconCalendarEvent size={16} />,
+  ariaLabels: {
+    previousMonth: 'Bulan sebelumnya', nextMonth: 'Bulan berikutnya', monthLevelControl: 'Pilih bulan',
+    previousYear: 'Tahun sebelumnya', nextYear: 'Tahun berikutnya', yearLevelControl: 'Pilih tahun',
+    previousDecade: 'Dekade sebelumnya', nextDecade: 'Dekade berikutnya',
+  },
+} as const
 const kindIcons: Record<string, typeof IconPlus> = {
   card_created: IconPlus, card_moved: IconArrowRight, comment_added: IconMessageCircle, card_updated: IconPencil,
+  assignee_added: IconUser, assignee_removed: IconUser, label_added: IconTag, label_removed: IconTag,
+  check_done: IconListCheck, file_added: IconPaperclip, file_removed: IconPaperclip,
 }
 
 function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested }: Omit<Props, 'cardId'> & {
@@ -103,9 +107,13 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   const warned = useRef(false) // peringatan sesi berakhir sudah ditampilkan
   const closeButton = useRef<HTMLButtonElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
-  const commentInput = useRef<HTMLTextAreaElement>(null)
-  const assigneeInput = useRef<HTMLInputElement>(null)
+  const commentButton = useRef<HTMLButtonElement>(null)
+  const priorityInput = useRef<HTMLInputElement>(null)
+  const startInput = useRef<HTMLButtonElement>(null)
   const dueInput = useRef<HTMLButtonElement>(null)
+  const acting = useRef(0)
+  const [uploading, setUploading] = useState(0)
+  const [inserting, setInserting] = useState<{ description?: boolean; comment?: boolean }>({})
   const [confirming, setConfirming] = useState(false)
 
   const latest = () => client.getQueryData<CardDetail>(queryKey)?.card ?? card
@@ -114,14 +122,66 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   const values: CardFields = {
     title: drafts.title ? drafts.title.value : card.title,
     description: drafts.description ? drafts.description.value : card.description,
-    assigneeId: drafts.assigneeId ? drafts.assigneeId.value : card.assigneeId,
+    priority: drafts.priority ? drafts.priority.value : card.priority,
+    startDate: drafts.startDate ? drafts.startDate.value : card.startDate,
     dueDate: drafts.dueDate ? drafts.dueDate.value : card.dueDate,
   }
 
   async function refresh(change: (old: CardDetail) => CardDetail) {
     await client.cancelQueries({ queryKey })
     client.setQueryData<CardDetail>(queryKey, (old) => old && change(old))
+    if (acting.current === 0) reload()
+  }
+
+  const reload = () => {
     for (const key of [queryKey, ['board', board.id], ['workspaces']]) void client.invalidateQueries({ queryKey: key })
+  }
+
+  function warn(title: string, e: unknown) {
+    notifications.show({ color: 'red', title, message: (e as Error).message, closeButtonProps: { 'aria-label': 'Tutup' } })
+    if (e instanceof ApiError && e.status === 401) warned.current = false
+    reportError(client, e)
+  }
+
+  // Dimuat ulang setelah aksi terakhir selesai, supaya centang yang beruntun tidak berkedip. Tanpa path: hanya cache.
+  const act: Act = async (method, path, body, change) => {
+    acting.current++
+    try {
+      await client.cancelQueries({ queryKey })
+      client.setQueryData<CardDetail>(queryKey, (old) => old && change(old))
+      if (path) await api<void>(path, { method, body })
+    } catch (e) {
+      warn('Perubahan tidak tersimpan', e)
+    } finally {
+      acting.current--
+      if (acting.current === 0) reload()
+    }
+  }
+
+  const toggle = (kind: 'assignee' | 'label', id: number, on: boolean) => {
+    const key = kind === 'assignee' ? 'assigneeIds' : 'labelIds'
+    return act(on ? 'PUT' : 'DELETE', `/api/cards/${card.id}/${kind}s/${id}`, undefined, (old) =>
+      ({ ...old, [key]: on ? [...old[key].filter((x) => x !== id), id] : old[key].filter((x) => x !== id) }))
+  }
+
+  async function upload(file: File): Promise<CardFile | undefined> {
+    setUploading((n) => n + 1)
+    try {
+      if (file.size > 50 * 1024 * 1024) throw new Error('File terlalu besar, maksimal 50 MB')
+      if (file.size === 0) throw new Error('File kosong atau bukan file')
+      const saved = await api<CardFile>(`/api/cards/${card.id}/attachments?name=${encodeURIComponent(file.name || 'file')}`, { method: 'POST', body: file })
+      await refresh((old) => (old.attachments.some((f) => f.id === saved.id) ? old : { ...old, attachments: [...old.attachments, saved] }))
+      return saved
+    } catch (e) {
+      warn(`${file.name || 'File'} tidak terunggah`, e)
+    } finally {
+      setUploading((n) => n - 1)
+    }
+  }
+
+  // Berurutan, supaya banyak file besar tidak berebut koneksi.
+  async function uploadAll(files: File[]) {
+    for (const file of files) await upload(file)
   }
 
   function enqueue(key: SaveKey, job: () => Promise<void>) {
@@ -165,7 +225,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     })
   }
 
-  function pick<K extends 'assigneeId' | 'dueDate'>(field: K, value: CardFields[K]) {
+  function pick<K extends 'priority' | 'startDate' | 'dueDate'>(field: K, value: CardFields[K]) {
     change(field, value)
     save(field)
   }
@@ -178,7 +238,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
 
   function sendComment(e: FormEvent) {
     e.preventDefault()
-    if (live.current.pending.comment || !live.current.comment.trim()) return
+    if (inserting.comment || live.current.pending.comment || !live.current.comment.trim()) return
     enqueue('comment', async () => {
       const body = live.current.comment
       try {
@@ -272,7 +332,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
   }, [editing])
 
   const listId = listOf(view, card.id)?.id ?? card.listId
-  const memberName = (id: number | null) => board.members.find((m) => m.id === id)?.name ?? (id === null ? 'Belum ada' : 'Anggota')
+  const dateOf = (value: string | null) => (value ? dateText.format(new Date(value)) : 'Belum ada')
 
   function conflict(field: Field, latestText?: string) {
     const draft = drafts[field]
@@ -303,7 +363,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
     state.errors[field] && <Alert color="red" role="alert">{state.errors[field]}</Alert>
 
   const description = card.description
-    ? <Typography fz="sm" className="markdown"><Markdown components={links}>{card.description}</Markdown></Typography>
+    ? <Rendered>{card.description}</Rendered>
     : <Text size="sm" c="dimmed">Belum ada deskripsi.</Text>
 
   return (
@@ -336,6 +396,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
           )}
         </Stack>
       )}
+      {card.coverId !== null && !deleted && <img className="banner" src={`/api/files/${card.coverId}`} alt="" />}
       <Grid gap="xl">
         <Grid.Col span={{ base: 12, sm: deleted ? 12 : 8 }} order={{ base: 2, sm: 1 }}>
           <Group justify="space-between" mb={6} mih={26}>
@@ -349,18 +410,20 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
           {editing ? (
             <Stack gap="xs">
               <SimpleGrid cols={{ base: 1, sm: state.conflicts.includes('description') ? 2 : 1 }} spacing="sm">
-                <Textarea
-                  autoFocus
-                  autosize
-                  minRows={6}
-                  maxRows={20}
-                  maxLength={20000}
-                  readOnly={deleted}
-                  aria-label="Deskripsi"
-                  description={state.conflicts.includes('description') ? 'Versi kamu' : undefined}
-                  value={values.description}
-                  onChange={(e) => change('description', e.currentTarget.value)}
-                />
+                <div>
+                  {state.conflicts.includes('description') && <Text size="xs" c="dimmed" mb={5}>Versi kamu</Text>}
+                  <Editor
+                    autoFocus
+                    label="Deskripsi"
+                    placeholder="Tulis detailnya di sini"
+                    maxLength={20000}
+                    readOnly={deleted}
+                    value={values.description}
+                    onChange={(value) => change('description', value)}
+                    onUpload={upload}
+                    onUploading={(description) => setInserting((old) => ({ ...old, description }))}
+                  />
+                </div>
                 {state.conflicts.includes('description') && (
                   <div>
                     <Text size="xs" c="dimmed" mb={5}>Versi terbaru</Text>
@@ -374,12 +437,34 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
               {fieldError('description')}
               {!deleted && !state.conflicts.includes('description') && (
                 <Group gap="xs">
-                  <BusyButton size="xs" busy={!!state.pending.description} onClick={() => save('description')}>Simpan</BusyButton>
+                  <BusyButton size="xs" busy={!!state.pending.description || !!inserting.description} onClick={() => save('description')}>Simpan</BusyButton>
                   <Button size="xs" variant="default" onClick={() => drop('description')}>Batal</Button>
                 </Group>
               )}
             </Stack>
           ) : description}
+
+          {(!deleted || detail.checklist.length > 0) && (
+            <Stack gap="xl" mt="xl">
+              <Checklist cardId={card.id} items={detail.checklist} act={act} readOnly={deleted} />
+              {!deleted && (
+                <Files
+                  files={detail.attachments}
+                  coverId={card.coverId}
+                  uploading={uploading}
+                  readOnly={deleted}
+                  onAdd={uploadAll}
+                  onDelete={(file) => act('DELETE', `/api/files/${file.id}`, undefined, (old) => ({
+                    ...old,
+                    card: old.card.coverId === file.id ? { ...old.card, coverId: null } : old.card,
+                    attachments: old.attachments.filter((f) => f.id !== file.id),
+                  }))}
+                  onCover={(id) => act('PUT', `/api/cards/${card.id}/cover`, { attachmentId: id }, (old) => ({ ...old, card: { ...old.card, coverId: id } }))}
+                  onNested={onNested}
+                />
+              )}
+            </Stack>
+          )}
 
           <Tabs defaultValue="komentar" mt="xl">
             <Tabs.List mb="md">
@@ -405,14 +490,14 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                             title="Hapus komentar?"
                             pending={deleteComment.isPending && deleteComment.variables === c.id}
                             onConfirm={() => deleteComment.mutate(c.id)}
-                            focusAfter={commentInput}
+                            focusAfter={commentButton}
                             onOpenChange={onNested}
                           >
                             Komentar yang dihapus tidak bisa dikembalikan.
                           </ConfirmButton>
                         )}
                       </Group>
-                      <Text size="sm" mt={2} className="pre">{c.body}</Text>
+                      <Rendered>{keepLines(c.body)}</Rendered>
                     </Paper>
                   </Group>
                 ))}
@@ -421,19 +506,18 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                     <Group align="flex-start" gap="sm" wrap="nowrap">
                       <Person id={me.id} name={me.name} size={32} aria-hidden />
                       <Stack flex={1} gap="xs">
-                        <Textarea
-                          ref={commentInput}
-                          autosize
-                          minRows={2}
+                        <Editor
+                          label="Komentar"
+                          placeholder="Tulis komentar"
                           maxLength={10000}
                           readOnly={deleted || !!state.pending.comment}
-                          placeholder="Tulis komentar"
-                          aria-label="Komentar"
                           value={state.comment}
-                          onChange={(e) => { const comment = e.currentTarget.value; update(() => ({ comment })) }}
+                          onChange={(comment) => update(() => ({ comment }))}
+                          onUpload={upload}
+                          onUploading={(comment) => setInserting((old) => ({ ...old, comment }))}
                         />
                         {fieldError('comment')}
-                        {!deleted && <BusyButton type="submit" size="xs" busy={!!state.pending.comment} style={{ alignSelf: 'flex-start' }}>Kirim</BusyButton>}
+                        {!deleted && <BusyButton ref={commentButton} type="submit" size="xs" busy={!!state.pending.comment || !!inserting.comment} style={{ alignSelf: 'flex-start' }}>Kirim</BusyButton>}
                       </Stack>
                     </Group>
                   </form>
@@ -458,7 +542,7 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
         </Grid.Col>
         {!deleted && (
           <Grid.Col span={{ base: 12, sm: 4 }} order={{ base: 1, sm: 2 }}>
-            <Stack className="side" gap="md">
+            <SimpleGrid className="side" cols={{ base: 2, sm: 1 }} spacing="md">
               <Select
                 label="List"
                 allowDeselect={false}
@@ -466,57 +550,84 @@ function CardForm({ board, view, detail, gone, error, onClose, onMove, onNested 
                 value={String(listId)}
                 onChange={(v) => { if (v && Number(v) !== listId) onMove(Number(v)) }}
               />
-              <Select
-                ref={assigneeInput}
+              <MultiSelect
                 label="Penanggung jawab"
+                placeholder={detail.assigneeIds.length ? undefined : 'Belum ada'}
+                searchable
+                nothingFoundMessage="Tidak ada anggota dengan nama itu"
+                data={board.members.map((m) => ({ value: String(m.id), label: m.name }))}
+                value={detail.assigneeIds.map(String)}
+                renderOption={({ option, checked }) => (
+                  <Group gap="xs" wrap="nowrap" fw={checked ? 700 : undefined}><Person id={Number(option.value)} name={option.label} size={22} aria-hidden />{option.label}</Group>
+                )}
+                onChange={(next) => {
+                  const ids = next.map(Number)
+                  for (const id of ids) if (!detail.assigneeIds.includes(id)) void toggle('assignee', id, true)
+                  for (const id of detail.assigneeIds) if (!ids.includes(id)) void toggle('assignee', id, false)
+                }}
+              />
+              <LabelPicker
+                boardId={board.id}
+                labels={board.labels}
+                picked={detail.labelIds}
+                onToggle={(id, on) => void toggle('label', id, on)}
+                onChanged={() => client.invalidateQueries({ queryKey: ['board', board.id] })}
+                onNested={onNested}
+              />
+              <Select
+                ref={priorityInput}
+                label="Prioritas"
                 placeholder="Belum ada"
                 clearable
                 allowDeselect={false}
                 // Harus undefined: focus trap Mantine juga melewati aria-hidden="false".
-                clearButtonProps={{ 'aria-label': 'Hapus penanggung jawab', 'aria-hidden': undefined, tabIndex: 0 }}
-                onClear={() => assigneeInput.current?.focus()}
-                data={board.members.map((m) => ({ value: String(m.id), label: m.name }))}
-                value={values.assigneeId === null ? null : String(values.assigneeId)}
-                leftSection={values.assigneeId !== null && <Person id={values.assigneeId} name={memberName(values.assigneeId)} size={20} aria-hidden />}
-                renderOption={({ option }) => (
-                  <Group gap="xs" wrap="nowrap"><Person id={Number(option.value)} name={option.label} size={22} aria-hidden />{option.label}</Group>
-                )}
-                onChange={(v) => pick('assigneeId', v === null ? null : Number(v))}
+                clearButtonProps={{ 'aria-label': 'Hapus prioritas', 'aria-hidden': undefined, tabIndex: 0 }}
+                onClear={() => priorityInput.current?.focus()}
+                data={priorities.map((p) => ({ value: String(p.value), label: p.label }))}
+                value={values.priority === null ? null : String(values.priority)}
+                leftSection={<IconFlag size={16} color={values.priority === null ? undefined : `var(--mantine-color-${priorityOf(values.priority)?.color}-6)`} />}
+                onChange={(v) => pick('priority', v === null ? null : Number(v))}
               />
-              {conflict('assigneeId', memberName(card.assigneeId))}
-              {fieldError('assigneeId')}
+              {conflict('priority', priorityOf(card.priority)?.label ?? 'Belum ada')}
+              {fieldError('priority')}
               <DatePickerInput
+                {...datePicker}
+                ref={startInput}
+                label="Mulai"
+                clearButtonProps={{ 'aria-label': 'Hapus tanggal mulai' }}
+                maxDate={values.dueDate ?? undefined}
+                value={values.startDate}
+                onChange={(v) => {
+                  pick('startDate', v)
+                  if (v === null) startInput.current?.focus() // tombol hapusnya ikut hilang
+                }}
+              />
+              {conflict('startDate', dateOf(card.startDate))}
+              {fieldError('startDate')}
+              <DatePickerInput
+                {...datePicker}
                 ref={dueInput}
                 label="Deadline"
-                placeholder="Belum ada"
-                locale="id"
-                valueFormat="D MMMM YYYY"
-                clearable
                 clearButtonProps={{ 'aria-label': 'Hapus deadline' }}
-                ariaLabels={{
-                  previousMonth: 'Bulan sebelumnya', nextMonth: 'Bulan berikutnya', monthLevelControl: 'Pilih bulan',
-                  previousYear: 'Tahun sebelumnya', nextYear: 'Tahun berikutnya', yearLevelControl: 'Pilih tahun',
-                  previousDecade: 'Dekade sebelumnya', nextDecade: 'Dekade berikutnya',
-                }}
-                leftSection={<IconCalendarEvent size={16} />}
+                minDate={values.startDate ?? undefined}
                 value={values.dueDate}
                 onChange={(v) => {
                   pick('dueDate', v)
-                  if (v === null) dueInput.current?.focus() // tombol hapusnya ikut hilang
+                  if (v === null) dueInput.current?.focus()
                 }}
               />
-              {conflict('dueDate', card.dueDate ? dateText.format(new Date(card.dueDate)) : 'Belum ada')}
+              {conflict('dueDate', dateOf(card.dueDate))}
               {fieldError('dueDate')}
               <Button variant="light" color="red" className="danger" leftSection={<IconTrash size={15} />} onClick={() => { remove.reset(); setConfirming(true) }}>
                 Hapus card
               </Button>
-            </Stack>
+            </SimpleGrid>
           </Grid.Col>
         )}
       </Grid>
 
       <Modal opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={700}>Hapus card ini?</Text>}>
-        <Text size="sm">Card beserta komentarnya terhapus dan tidak bisa dikembalikan.</Text>
+        <Text size="sm">Card beserta komentar dan lampirannya terhapus dan tidak bisa dikembalikan.</Text>
         <Stack mt="sm"><ErrorText error={remove.error} /></Stack>
         <Group justify="flex-end" mt="lg" gap="sm">
           <Button variant="default" data-autofocus onClick={() => setConfirming(false)}>Batal</Button>

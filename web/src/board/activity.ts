@@ -1,6 +1,6 @@
 import type { Activity } from '../types'
 
-const fieldNames: Record<string, string> = { title: 'judul', description: 'deskripsi', assigneeId: 'penanggung jawab', dueDate: 'deadline' }
+const fieldNames: Record<string, string> = { title: 'judul', description: 'deskripsi', assigneeId: 'penanggung jawab', priority: 'prioritas', startDate: 'tanggal mulai', dueDate: 'deadline' }
 const list = new Intl.ListFormat('id-ID', { type: 'conjunction' })
 
 export function activityText(kind: string, data: Activity['data']): string {
@@ -15,6 +15,20 @@ export function activityText(kind: string, data: Activity['data']): string {
       return `Dipindah dari ${data?.from} ke ${data?.to}`
     case 'comment_added':
       return 'Komentar ditambahkan'
+    case 'assignee_added':
+      return `${data?.name} jadi penanggung jawab`
+    case 'assignee_removed':
+      return `${data?.name} dilepas dari penanggung jawab`
+    case 'label_added':
+      return `Label ${data?.name} dipasang`
+    case 'label_removed':
+      return `Label ${data?.name} dilepas`
+    case 'check_done':
+      return `${data?.name} dicentang`
+    case 'file_added':
+      return `File ${data?.name} ditambahkan`
+    case 'file_removed':
+      return `File ${data?.name} dihapus`
     default:
       return 'Card diubah'
   }

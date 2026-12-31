@@ -42,10 +42,38 @@ export interface Invite {
 export interface BoardCard {
   id: number
   title: string
-  assigneeId: number | null
+  assigneeIds: number[]
+  labelIds: number[]
+  priority: number | null // 1 rendah sampai 4 mendesak
+  startDate: string | null // YYYY-MM-DD
   dueDate: string | null // YYYY-MM-DD
+  coverId: number | null
   commentCount: number
+  attachmentCount: number
+  checkDone: number
+  checkTotal: number
   hasDescription: boolean
+}
+
+export interface Label {
+  id: number
+  name: string
+  color: string
+}
+
+export interface CheckItem {
+  id: number
+  text: string
+  done: boolean
+}
+
+export interface CardFile {
+  id: number
+  name: string
+  mime: string
+  size: number
+  userName: string
+  createdAt: string
 }
 
 export interface BoardList {
@@ -61,6 +89,7 @@ export interface Board {
   workspaceName: string
   role: Role
   members: { id: number; name: string }[]
+  labels: Label[]
   lists: BoardList[]
 }
 
@@ -75,8 +104,10 @@ export interface Card {
   listId: number
   title: string
   description: string
-  assigneeId: number | null
+  priority: number | null
+  startDate: string | null
   dueDate: string | null
+  coverId: number | null
   version: number
 }
 
@@ -91,13 +122,17 @@ export interface CardComment {
 export interface Activity {
   id: number
   kind: string
-  data: { title?: string; fields?: string[]; from?: string; to?: string } | null
+  data: { title?: string; fields?: string[]; from?: string; to?: string; name?: string } | null
   userName: string
   createdAt: string
 }
 
 export interface CardDetail {
   card: Card
+  assigneeIds: number[]
+  labelIds: number[]
+  checklist: CheckItem[]
+  attachments: CardFile[]
   comments: CardComment[]
   activities: Activity[]
 }

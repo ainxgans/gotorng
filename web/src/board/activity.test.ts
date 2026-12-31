@@ -8,6 +8,7 @@ describe('activityText', () => {
     expect(activityText('card_updated', { fields: ['title', 'description', 'assigneeId'] })).toBe('Judul, deskripsi, dan penanggung jawab diubah')
     expect(activityText('card_moved', { from: 'Antre', to: 'Selesai' })).toBe('Dipindah dari Antre ke Selesai')
     expect(activityText('comment_added', null)).toBe('Komentar ditambahkan')
+    expect(activityText('file_added', { name: 'a.png' })).toBe('File a.png ditambahkan')
   })
 })
 

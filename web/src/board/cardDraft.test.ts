@@ -3,17 +3,17 @@ import type { Card } from '../types'
 import { discard, edit, isDirty, patchBody, rebase, settle, sync, type Drafts } from './cardDraft'
 
 const card = (over: Partial<Card> = {}): Card => ({
-  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', assigneeId: null, dueDate: null, version: 1, ...over,
+  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', priority: null, startDate: null, dueDate: null, coverId: null, version: 1, ...over,
 })
-const sent = (drafts: Drafts, field: 'description' | 'assigneeId') => ({ version: drafts[field]!.version, value: drafts[field]!.value })
+const sent = (drafts: Drafts, field: 'description' | 'priority') => ({ version: drafts[field]!.version, value: drafts[field]!.value })
 
 describe('patchBody', () => {
   it('mengirim card lengkap, hanya field yang disimpan diambil dari draft', () => {
     let drafts = edit({}, card(), 'description', 'belum disimpan')
     drafts = edit(drafts, card(), 'title', 'juga belum')
-    drafts = edit(drafts, card(), 'assigneeId', 7)
-    expect(patchBody(card(), drafts, 'assigneeId')).toEqual({
-      version: 1, title: 'Judul', description: 'awal', assigneeId: 7, dueDate: null,
+    drafts = edit(drafts, card(), 'priority', 7)
+    expect(patchBody(card(), drafts, 'priority')).toEqual({
+      version: 1, title: 'Judul', description: 'awal', priority: 7, startDate: null, dueDate: null,
     })
   })
 
@@ -49,19 +49,19 @@ describe('isDirty', () => {
 })
 
 describe('settle', () => {
-  it('menyimpan penanggung jawab tidak membuat draft deskripsi konflik dengan diri sendiri', () => {
+  it('menyimpan prioritas tidak membuat draft deskripsi konflik dengan diri sendiri', () => {
     let drafts = edit({}, card(), 'description', 'sedang ditulis')
-    drafts = edit(drafts, card(), 'assigneeId', 7)
-    drafts = settle(drafts, 'assigneeId', sent(drafts, 'assigneeId'), card({ assigneeId: 7, version: 2 }))
-    expect(drafts.assigneeId).toBeUndefined()
+    drafts = edit(drafts, card(), 'priority', 7)
+    drafts = settle(drafts, 'priority', sent(drafts, 'priority'), card({ priority: 7, version: 2 }))
+    expect(drafts.priority).toBeUndefined()
     expect(drafts.description).toEqual({ value: 'sedang ditulis', base: 'awal', version: 2 })
   })
 
   it('draft yang tertinggal dari perubahan orang lain tetap di versi lamanya', () => {
     let drafts = edit({}, card(), 'description', 'punyaku')
     const fromB = card({ title: 'punya B', version: 2 })
-    drafts = edit(drafts, fromB, 'assigneeId', 7)
-    drafts = settle(drafts, 'assigneeId', sent(drafts, 'assigneeId'), card({ title: 'punya B', assigneeId: 7, version: 3 }))
+    drafts = edit(drafts, fromB, 'priority', 7)
+    drafts = settle(drafts, 'priority', sent(drafts, 'priority'), card({ title: 'punya B', priority: 7, version: 3 }))
     expect(drafts.description!.version).toBe(1)
   })
 
@@ -74,11 +74,11 @@ describe('settle', () => {
   })
 
   it('kembali ke nilai awal saat request berjalan tetap dianggap perubahan', () => {
-    let drafts = edit({}, card(), 'assigneeId', 7)
-    const request = sent(drafts, 'assigneeId')
-    drafts = edit(drafts, card(), 'assigneeId', null)
+    let drafts = edit({}, card(), 'priority', 7)
+    const request = sent(drafts, 'priority')
+    drafts = edit(drafts, card(), 'priority', null)
     expect(isDirty(drafts)).toBe(false)
-    drafts = settle(drafts, 'assigneeId', request, card({ assigneeId: 7, version: 2 }))
+    drafts = settle(drafts, 'priority', request, card({ priority: 7, version: 2 }))
     expect(isDirty(drafts)).toBe(true)
   })
 })
@@ -86,10 +86,10 @@ describe('settle', () => {
 describe('rebase dan discard', () => {
   it('"Simpan versi saya" mempertahankan perubahan orang lain di field yang tidak disentuh', () => {
     let drafts = edit({}, card(), 'description', 'punyaku')
-    const latest = card({ title: 'punya B', description: 'dari B', assigneeId: 3, version: 2 })
+    const latest = card({ title: 'punya B', description: 'dari B', priority: 3, version: 2 })
     drafts = rebase(drafts, latest, 'description')
     expect(patchBody(latest, drafts, 'description')).toEqual({
-      version: 2, title: 'punya B', description: 'punyaku', assigneeId: 3, dueDate: null,
+      version: 2, title: 'punya B', description: 'punyaku', priority: 3, startDate: null, dueDate: null,
     })
   })
 

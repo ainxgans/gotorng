@@ -25,6 +25,13 @@ Masuk v1:
 
 Ditunda: editor block ala Notion, sprint, custom workflow, automation, notifikasi email/Telegram, lampiran, label, pencarian, edit teks bersamaan, aplikasi mobile.
 
+### Tambahan 2026-12-31: card yang lebih kaya
+
+- Deskripsi dan komentar memakai editor visual (Tiptap), tetapi tetap disimpan sebagai Markdown. Tulisan yang tidak bisa dibuka utuh oleh editor (tabel, daftar tugas) diedit sebagai Markdown mentah.
+- Lampiran disimpan di `UPLOAD_DIR` dan hanya bisa dibuka anggota workspace. Tipe file ditebak dari isinya; hanya gambar, video, dan audio umum yang tampil di browser.
+- Card punya beberapa penanggung jawab, label per board, prioritas, tanggal mulai, checklist, dan sampul.
+- Prioritas dan tanggal ikut `version`. Penanggung jawab, label, checklist, dan lampiran tidak, karena tiap aksinya berdiri sendiri dan tidak saling menimpa.
+
 ## Pendekatan
 
 | Pilihan | Trade-off |

@@ -18,13 +18,22 @@
     "@mantine/dates": "^9.9.3",
     "@mantine/hooks": "^9.9.3",
     "@mantine/notifications": "^9.9.3",
+    "@mantine/tiptap": "^9.9.3",
     "@tabler/icons-react": "^3.64.0",
     "@tanstack/react-query": "^5.109.0",
+    "@tiptap/extension-image": "^3.35.3",
+    "@tiptap/extension-link": "^3.35.3",
+    "@tiptap/extension-placeholder": "^3.35.3",
+    "@tiptap/markdown": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/react": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
     "dayjs": "^1.11.23",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
-    "react-router": "^8.5.5"
+    "react-router": "^8.5.5",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

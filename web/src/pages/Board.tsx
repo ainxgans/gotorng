@@ -243,9 +243,10 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
   const { lists } = view
   const doneId = lists.length > 1 ? lists[lists.length - 1].id : null
   const visible = (card: BoardCard, listId: number) =>
-    (who === null || (who === 0 ? card.assigneeId === null : card.assigneeId === who)) &&
+    (who === null || (who === 0 ? card.assigneeIds.length === 0 : card.assigneeIds.includes(who))) &&
     (!late || (listId !== doneId && card.dueDate !== null && card.dueDate < today))
   const names = new Map(board.members.map((m) => [m.id, m.name]))
+  const labels = new Map(board.labels.map((l) => [l.id, l]))
   const total = lists.reduce((sum, l) => sum + l.cards.length, 0)
   const colorOf = (i: number) => listColor(i, lists.length)
 
@@ -260,7 +261,10 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
 
   async function addCard(listId: number, title: string) {
     const card = await api<BoardCard>(`/api/lists/${listId}/cards`, { method: 'POST', body: { title } })
-    const added: BoardCard = { id: card.id, title: card.title, assigneeId: null, dueDate: null, commentCount: 0, hasDescription: false }
+    const added: BoardCard = {
+      id: card.id, title: card.title, assigneeIds: [], labelIds: [], priority: null, startDate: null, dueDate: null, coverId: null,
+      commentCount: 0, attachmentCount: 0, checkDone: 0, checkTotal: 0, hasDescription: false,
+    }
     // Card baru belum dipegang dan tanpa deadline; jangan sampai langsung tersembunyi.
     if (late || (who !== null && who !== 0)) {
       setLate(false)
@@ -429,6 +433,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
                     done={l.id === doneId}
                     today={today}
                     names={names}
+                    labels={labels}
                     dragging={dragging}
                     holding={held?.id === l.id}
                     highlighted={highlighted}
@@ -463,7 +468,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
           </ScrollArea>
           <DragOverlay dropAnimation={reduce ? null : undefined}>
             {/* Dibungkus: dnd-kit mengukur anak pertama, dan kemiringan card mengacaukan arah panah. */}
-            {heldCard && <div><CardFace card={heldCard} done={held!.id === doneId} today={today} names={names} lifted /></div>}
+            {heldCard && <div><CardFace card={heldCard} done={held!.id === doneId} today={today} names={names} labels={labels} lifted /></div>}
           </DragOverlay>
         </DndContext>
       )}
@@ -509,7 +514,7 @@ function BoardView({ board: loaded, error }: { board: Board; error: ReactNode })
         )}
       </Modal>
       <Modal opened={deleting} onClose={() => setDeleting(false)} title={<Text fw={700}>Hapus board {board.name}?</Text>}>
-        <Text size="sm">Semua list, card, dan komentar di board ini ikut terhapus dan tidak bisa dikembalikan.</Text>
+        <Text size="sm">Semua list, card, komentar, dan file di board ini ikut terhapus dan tidak bisa dikembalikan.</Text>
         <Box mt="sm"><ErrorText error={removeBoard.error} /></Box>
         <Group justify="flex-end" mt="lg" gap="sm">
           <Button variant="default" data-autofocus onClick={() => setDeleting(false)}>Batal</Button>

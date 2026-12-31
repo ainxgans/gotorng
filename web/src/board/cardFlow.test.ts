@@ -7,7 +7,7 @@ import {
 } from './cardFlow'
 
 const card = (over: Partial<Card> = {}): Card => ({
-  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', assigneeId: null, dueDate: null, version: 1, ...over,
+  id: 1, boardId: 1, listId: 1, title: 'Judul', description: 'awal', priority: null, startDate: null, dueDate: null, coverId: null, version: 1, ...over,
 })
 const renamed = card({ title: 'punya B', version: 2 })
 const state = (over: Partial<FlowState> = {}): FlowState => ({ ...emptyState, ...over })
@@ -117,10 +117,10 @@ describe('hasil simpan', () => {
     const text = apply(writing, onFailure(writing, 'description', 'putus'))
     expect(text.drafts).toEqual(writing.drafts)
     expect(text.errors.description).toBe('putus')
-    const picked = state({ drafts: edit({}, card(), 'assigneeId', 7) })
-    const choice = apply(picked, onFailure(picked, 'assigneeId', 'putus'))
+    const picked = state({ drafts: edit({}, card(), 'priority', 7) })
+    const choice = apply(picked, onFailure(picked, 'priority', 'putus'))
     expect(choice.drafts).toEqual({})
-    expect(choice.errors.assigneeId).toBe('putus')
+    expect(choice.errors.priority).toBe('putus')
     expect(choice.failed).toBe(true)
   })
 
@@ -140,8 +140,8 @@ describe('closeStep', () => {
   })
 
   it('gagal saat ditahan membuat drawer tetap terbuka, juga kalau pilihan sudah dikembalikan', () => {
-    const picked = state({ drafts: edit({}, card(), 'assigneeId', 7), pending: { assigneeId: 1 } })
-    expect(closeStep(apply(picked, onFailure(picked, 'assigneeId', 'putus')))).toBe('stay')
+    const picked = state({ drafts: edit({}, card(), 'priority', 7), pending: { priority: 1 } })
+    expect(closeStep(apply(picked, onFailure(picked, 'priority', 'putus')))).toBe('stay')
   })
 
   it('bertanya kalau masih ada tulisan yang belum disimpan', () => {
@@ -152,7 +152,7 @@ describe('closeStep', () => {
 
 describe('holdsText', () => {
   it('hanya tulisan, bukan pilihan', () => {
-    expect(holdsText(state({ drafts: edit({}, card(), 'assigneeId', 7) }))).toBe(false)
+    expect(holdsText(state({ drafts: edit({}, card(), 'priority', 7) }))).toBe(false)
     expect(holdsText(titled('Judul'))).toBe(false)
     expect(holdsText(titled('Baru'))).toBe(true)
     expect(holdsText(state({ comment: ' x ' }))).toBe(true)

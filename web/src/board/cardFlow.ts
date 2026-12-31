@@ -22,7 +22,7 @@ type Change = Partial<FlowState>
 
 export const saving = (s: FlowState) => Object.values(s.pending).reduce((sum, n) => sum + n, 0)
 export const unsaved = (s: FlowState) => isDirty(s.drafts) || s.comment.trim() !== ''
-/** Ada ketikan yang akan hilang; pilihan penanggung jawab dan deadline tidak dihitung. */
+/** Ada ketikan yang akan hilang; pilihan prioritas dan tanggal tidak dihitung. */
 export const holdsText = (s: FlowState) =>
   s.comment.trim() !== '' || [s.drafts.title, s.drafts.description].some((d) => d && d.value !== d.base)
 
@@ -76,7 +76,7 @@ export function onFailure(s: FlowState, key: SaveKey, message: string): Change {
   if (key !== 'comment' && !s.drafts[key]) return {}
   const errors = { ...s.errors, [key]: message }
   // Pilihan dikembalikan ke nilai server; teks dibiarkan supaya tidak hilang.
-  const drafts = key === 'assigneeId' || key === 'dueDate' ? discard(s.drafts, key) : s.drafts
+  const drafts = key === 'title' || key === 'description' || key === 'comment' ? s.drafts : discard(s.drafts, key)
   return { drafts, errors, failed: true }
 }
 
